@@ -63,6 +63,7 @@ AUTORIZZATI_NAV: dict[str, str] = {
     "analytics/check_gate_valuta.py": "cancello valuta: ricalcolo indipendente, NON importa analytics/valuta.py",
     "analytics/check_gate_cassa.py": "cancello cassa: breakdown cash della sola serie di una valuta",
     "connectors/ibkr/db.py": "scrittore degli snapshot + WARNING «serie parallele» (solo valute e date, nessuna somma)",
+    "connectors/ibkr/realized.py": "only the first day with money (MIN of the date, no sum): which years to ask IBKR for",
     "dashboards/provision_metabase.py": "Metabase: spento di default, fuori perimetro del registro nativo-prima",
     "analytics/sql/reconcile_versato.sql": "SQL di audit manuale, filtrato sulla serie EUR",
 }
