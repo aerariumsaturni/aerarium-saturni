@@ -1,0 +1,6 @@
+# Everything the test suite imports: the root requirements plus each service's own.
+# Install this to run the tests; the Docker images install only their own file.
+-r requirements.txt
+-r api/requirements.txt
+-r report/requirements.txt
+-r chatservice/requirements.txt

@@ -1,0 +1,19 @@
+# Normalizza i fine riga tra Mac (LF) e Windows (CRLF) per evitare diff spuri
+# e problemi di esecuzione degli script tra i due OS.
+* text=auto eol=lf
+
+# Gli script di shell devono SEMPRE avere LF, anche se editati su Windows,
+# altrimenti non girano nella WSL.
+*.sh text eol=lf
+*.py text eol=lf
+# Catalogs, docs and Compose files: LF everywhere (read inside Linux containers).
+*.json text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+
+# File binari: nessuna conversione
+*.png binary
+*.jpg binary
+*.parquet binary
+*.sqlite binary
+*.db binary

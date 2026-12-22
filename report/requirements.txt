@@ -1,0 +1,9 @@
+# Dipendenze AGGIUNTIVE del job `report` rispetto al requirements.txt di root
+# (che fornisce psycopg, python-dotenv, httpx, PyJWT). Servono ad analytics/
+# (fact-pack, TWR, Monte Carlo) dentro l'immagine del job.
+
+# Stesso pin di api/requirements.txt (unica versione di numpy in tutto lo stack).
+numpy==2.2.6
+
+# IANA time zones for zoneinfo (APP_TIMEZONE), same pin as requirements.txt.
+tzdata==2025.2

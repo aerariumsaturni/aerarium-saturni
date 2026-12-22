@@ -1,0 +1,14 @@
+#!/bin/sh
+# Git pre-commit hook: runs the leak check on the staged files.
+# Install with: python -m tools.install_hooks
+# This stays a POSIX shell script because Git for Windows runs hooks through its own
+# sh, while the name of the Python launcher differs per system. It only picks one.
+if command -v python3 >/dev/null 2>&1 && python3 -c "" >/dev/null 2>&1; then
+    exec python3 tools/hooks/pre_commit.py "$@"
+elif command -v python >/dev/null 2>&1 && python -c "" >/dev/null 2>&1; then
+    exec python tools/hooks/pre_commit.py "$@"
+elif command -v py >/dev/null 2>&1; then
+    exec py -3 tools/hooks/pre_commit.py "$@"
+fi
+echo "pre-commit: Python 3 was not found; the leak check did not run." >&2
+exit 1

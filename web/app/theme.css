@@ -1,0 +1,103 @@
+/*
+ * Token dei due temi di Aerarium Saturni: LIGHT (default) e DARK (i token
+ * restano l'unica fonte dei colori, ora con la palette del marchio).
+ * UNICA FONTE dei colori: nessun esadecimale altrove in web/app e web/components
+ * (lo controlla tests/contrast.test.mjs, che legge QUESTO file per i contrasti).
+ * brand/tokens.css e' una copia dei due blocchi (la tiene allineata brand/build.mjs,
+ * la verifica tests/brand.test.mjs).
+ *
+ * Il tema si sceglie con data-theme su <html> (script anti-flash in layout.tsx);
+ * senza attributo vale LIGHT (default). Il vecchio valore "classic" ricade su LIGHT.
+ *
+ * LIGHT: travertino #F2EDE3, inchiostro #221E19, rosso pompeiano #A63A2B (accento),
+ * bronzo #8C6A3F. DARK: notte #16181C, avorio #E9E4DA, bronzo chiaro #C08A4A
+ * (accento), patina #5F8F82.
+ *
+ * Intestazioni: LIGHT inchiostro #221E19 con testo travertino; DARK grigio notte
+ * #2A2D33 con testo bronzo chiaro. Il rosso pompeiano resta raro: glifi decorativi
+ * dell'accento e indicatore del tab attivo, mai un'ampia superficie (non si confonde
+ * con una perdita).
+ *
+ * --pos / --neg (e -text) sono guadagni e perdite: verde e rosso propri, distinti
+ * dall'accento (il test «accent and neg are distinct» controlla DeltaE >= 25 contro
+ * tutti e quattro). In LIGHT la perdita e' un cremisi
+ * tendente al blu (--neg #d01850 indicatori, --neg-text #a8104f testo): si legge
+ * come rosso anche da chi vede poco il rosso, a differenza di un bordeaux scuro.
+ * --series1 e' il colore della serie principale dei grafici e delle barre
+ * «normali» (LIGHT inchiostro-bronzo #4a3f2c, mai rosso; DARK bronzo come
+ * l'accento): l'accento resta su glifi e tab attivo. --pos-text / --neg-text: testo >= 4.5:1 sugli
+ * sfondi, per gli importi colorati. Nel tema
+ * DARK coincidono con --pos / --neg (gia' >= 4.5:1).
+ * --tab-on / --tab-off = --bg / --bar.
+ * --accent regge solo come indicatore (>= 3:1) e glifo decorativo: il testo
+ * informativo colorato usa --value (>= 4.5:1).
+ */
+
+/* LIGHT: default. */
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f2ede3;
+  --bar: #e4dccc;
+  --surface2: #f8f4ec;
+  --border: #a89c86;
+  --rowline: #ddd4c2;
+  --text: #221e19;
+  --text2: #5a5146;
+  --strong: #120f0c;
+  --accent: #a63a2b;
+  --value: #7a5b33;
+  --hdr-bg: #221e19;
+  --hdr-fg: #f2ede3;
+  --btn: #e8e0d0;
+  --input: #fbf8f2;
+  --input-border: #a89c86;
+  --track: #ddd4c2;
+  --marker: #221e19;
+  --grid: #d8cfbc;
+  --series1: #4a3f2c;
+  --series2: #8c6a3f;
+  --attn: #7b57b8;
+  --attn-text: #5e3f96;
+  --pos: #2e7d3a;
+  --neg: #d01850;
+  --pos-text: #266830;
+  --neg-text: #a8104f;
+  --console: #e9e2d3;
+  --tab-on: #f2ede3;
+  --tab-off: #e4dccc;
+}
+
+/* DARK. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #16181c;
+  --bar: #1f2227;
+  --surface2: #1b1e22;
+  --border: #353a40;
+  --rowline: #262a2f;
+  --text: #e9e4da;
+  --text2: #a8a498;
+  --strong: #f6f2ea;
+  --accent: #c08a4a;
+  --value: #7fb0a2;
+  --hdr-bg: #2a2d33;
+  --hdr-fg: #c08a4a;
+  --btn: #262a2f;
+  --input: #0f1114;
+  --input-border: #444a51;
+  --track: #262a2f;
+  --marker: #f6f2ea;
+  --grid: #2b2f35;
+  --series1: #c08a4a;
+  --series2: #5f8f82;
+  --attn: #9d7fd0;
+  --attn-text: #c3aeea;
+  --pos: #6cc07a;
+  --neg: #ff6b6b;
+  --pos-text: #6cc07a;
+  --neg-text: #ff6b6b;
+  --console: #111316;
+  --tab-on: #16181c;
+  --tab-off: #1f2227;
+}

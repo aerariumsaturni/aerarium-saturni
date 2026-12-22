@@ -1,0 +1,5 @@
+{
+  "alpiancsv.name": "Alpian (caricamento estratto CSV)",
+  "setting.ALPIAN_UPLOAD_TOKEN.label": "Token per il caricamento",
+  "setting.ALPIAN_UPLOAD_TOKEN.help": "Serve solo per inviare gli estratti conto da un Comando rapido del telefono: lo stesso testo va nel Comando. Usa un valore lungo e casuale. Senza, l'invio dal telefono è spento."
+}

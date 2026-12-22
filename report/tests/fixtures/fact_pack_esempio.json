@@ -1,0 +1,93 @@
+{
+  "meta": {
+    "mese": "2026-06",
+    "generato_il": "2026-07-02T07:30:00+02:00",
+    "perimetro_completo": false,
+    "note_perimetro": [
+      "Benchmark non calcolabile: prezzi di mercato non ancora importati nel database (import benchmark in attesa)."
+    ]
+  },
+  "patrimonio": {
+    "nav_inizio_eur": 41500.0,
+    "nav_fine_eur": 42380.75,
+    "delta_eur": 880.75,
+    "delta_pct": 2.12,
+    "twr_mese_pct": 1.87,
+    "versamenti_eur": 300.0,
+    "dividendi_netti_eur": 36.0,
+    "patrimonio_totale_fine_eur": 48215.4,
+    "benchmark": null
+  },
+  "liquidita": {
+    "saldo_fine_eur": 5834.65,
+    "per_banca": [
+      { "banca": "Example Bank A", "saldo_eur": 5100.0 },
+      { "banca": "Example Bank B", "saldo_eur": 734.65 }
+    ]
+  },
+  "spese": {
+    "entrate_eur": 2650.0,
+    "uscite_eur": 1738.4,
+    "netto_eur": 911.6,
+    "saving_rate_pct": 34.4,
+    "saving_rate_medio_pct": 29.1,
+    "per_categoria": [
+      {
+        "categoria": "CARD_PAYMENT",
+        "eur": 968.3,
+        "media_storica_eur": 802.1,
+        "delta_pct": 20.72
+      },
+      {
+        "categoria": "DIRECT_DEBIT",
+        "eur": 417.1,
+        "media_storica_eur": 425.0,
+        "delta_pct": -1.86
+      },
+      {
+        "categoria": "TRANSFER",
+        "eur": 350.0,
+        "media_storica_eur": 350.0,
+        "delta_pct": 0.0
+      },
+      {
+        "categoria": "FEE",
+        "eur": 3.0,
+        "media_storica_eur": null,
+        "delta_pct": null
+      }
+    ],
+    "top_spese": [
+      { "data": "2026-06-18", "controparte": "Example Electronics", "eur": 349.0 },
+      { "data": "2026-06-05", "controparte": null, "eur": 150.0 },
+      { "data": "2026-06-24", "controparte": "Example Grocer", "eur": 112.4 }
+    ]
+  },
+  "obiettivi": {
+    "fire_target_eur": 750000.0,
+    "fire_progress_pct": 6.43,
+    "fire_progress_delta_pp_mese": 0.12,
+    "montecarlo_posizione": "in linea",
+    "note": "Parametri di esempio: contributo mensile 300,00 EUR, spese annue stimate 27.000,00 EUR (dati sintetici della fixture, non parametri reali)."
+  },
+  "salute": {
+    "ultimo_snapshot_nav": "2026-06-30",
+    "giorni_scoperti_fine_mese": 0,
+    "buchi_serie": [],
+    "note": []
+  },
+  "anomalie": [
+    {
+      "tipo": "fee_nuova",
+      "severita": "attenzione",
+      "descrizione": "Commissione mai vista prima: 3,00 EUR addebitati da Example Bank A il 12/06/2026 (categoria FEE).",
+      "dettagli": { "importo_eur": 3.0, "banca": "Example Bank A", "data": "2026-06-12" }
+    },
+    {
+      "tipo": "categoria_outlier",
+      "severita": "info",
+      "descrizione": "Spese CARD_PAYMENT sopra la media storica: 968,30 EUR contro 802,10 EUR di media (circa +21%).",
+      "dettagli": { "categoria": "CARD_PAYMENT", "eur": 968.3, "media_eur": 802.1 }
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+name: Provider request
+description: Ask for a new data source (a bank, a broker, a file import).
+labels: ["provider"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Provider requests are about the data source, not your account. Never paste credentials,
+        statements or account numbers.
+  - type: input
+    id: provider
+    attributes:
+      label: Provider
+      description: Name of the bank, broker or service.
+    validations:
+      required: true
+  - type: dropdown
+    id: access
+    attributes:
+      label: How can the data be read
+      options:
+        - Public API
+        - Bank API through an aggregator (for example Enable Banking)
+        - CSV or file export
+        - PDF statement
+        - I do not know
+    validations:
+      required: true
+  - type: textarea
+    id: docs
+    attributes:
+      label: Documentation
+      description: Links to the official API or export documentation.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Can you help
+      options:
+        - label: I can write the provider (see docs/en/providers/writing-a-provider.md).
+        - label: I can test it against my own account.

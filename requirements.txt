@@ -1,0 +1,35 @@
+# Dipendenze del connettore IBKR e infra dati.
+# Python 3.13. Installare in un venv: python3 -m venv .venv && source .venv/bin/activate
+
+# Client HTTP per il Flex Web Service (SendRequest/GetStatement).
+httpx==0.27.2
+
+# Driver PostgreSQL per la scrittura idempotente (upsert ON CONFLICT).
+# binary: wheel precompilato, niente toolchain C richiesta.
+# 3.2.13: wheel disponibile per Python 3.13 (3.2.3 non ha wheel su py3.13).
+psycopg[binary]==3.2.13
+
+# The settings service (control/), same versions as api/requirements.txt. Plain uvicorn: the
+# optional extras ([standard]) only cost memory here.
+fastapi==0.115.12
+uvicorn==0.34.3
+
+# Settings/config da .env (segreti solo in .env, mai nel codice).
+python-dotenv==1.0.1
+
+# Connettore Enable Banking: JWT RS256 firmato con la chiave
+# privata RSA dell'app (auth API EB). [crypto] include cryptography per RS256.
+PyJWT[crypto]==2.13.0
+
+# Connettore Buddybank PDF «LISTA MOVIMENTI» (backfill storico one-shot da host,
+# come revolutcsv: NON serve nell'immagine Docker dei job). Licenza MIT, scelta
+# per le coordinate delle parole.
+pdfplumber==0.11.10
+
+# Test.
+pytest==8.3.3
+# Parses docker-compose.yml in the Compose shape tests (core/tests/test_cli.py, monitor).
+PyYAML==6.0.3
+
+# IANA time zones for zoneinfo on slim images and Windows (APP_TIMEZONE).
+tzdata==2025.2

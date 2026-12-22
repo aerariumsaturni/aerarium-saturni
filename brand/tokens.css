@@ -1,0 +1,71 @@
+/* Generato da brand/build.mjs: copia dei blocchi tema di web/app/theme.css.
+ * Non modificare a mano; web/tests/brand.test.mjs verifica che coincidano. */
+
+/* LIGHT: default. */
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f2ede3;
+  --bar: #e4dccc;
+  --surface2: #f8f4ec;
+  --border: #a89c86;
+  --rowline: #ddd4c2;
+  --text: #221e19;
+  --text2: #5a5146;
+  --strong: #120f0c;
+  --accent: #a63a2b;
+  --value: #7a5b33;
+  --hdr-bg: #221e19;
+  --hdr-fg: #f2ede3;
+  --btn: #e8e0d0;
+  --input: #fbf8f2;
+  --input-border: #a89c86;
+  --track: #ddd4c2;
+  --marker: #221e19;
+  --grid: #d8cfbc;
+  --series1: #4a3f2c;
+  --series2: #8c6a3f;
+  --attn: #7b57b8;
+  --attn-text: #5e3f96;
+  --pos: #2e7d3a;
+  --neg: #d01850;
+  --pos-text: #266830;
+  --neg-text: #a8104f;
+  --console: #e9e2d3;
+  --tab-on: #f2ede3;
+  --tab-off: #e4dccc;
+}
+
+/* DARK. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #16181c;
+  --bar: #1f2227;
+  --surface2: #1b1e22;
+  --border: #353a40;
+  --rowline: #262a2f;
+  --text: #e9e4da;
+  --text2: #a8a498;
+  --strong: #f6f2ea;
+  --accent: #c08a4a;
+  --value: #7fb0a2;
+  --hdr-bg: #2a2d33;
+  --hdr-fg: #c08a4a;
+  --btn: #262a2f;
+  --input: #0f1114;
+  --input-border: #444a51;
+  --track: #262a2f;
+  --marker: #f6f2ea;
+  --grid: #2b2f35;
+  --series1: #c08a4a;
+  --series2: #5f8f82;
+  --attn: #9d7fd0;
+  --attn-text: #c3aeea;
+  --pos: #6cc07a;
+  --neg: #ff6b6b;
+  --pos-text: #6cc07a;
+  --neg-text: #ff6b6b;
+  --console: #111316;
+  --tab-on: #16181c;
+  --tab-off: #1f2227;
+}

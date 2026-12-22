@@ -1,0 +1,45 @@
+name: DCO
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  dco:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Check Signed-off-by lines
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import subprocess
+          import sys
+
+          def git(*args):
+              return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
+
+          base, head = os.environ["BASE_SHA"], os.environ["HEAD_SHA"]
+          bad = []
+          log = git("log", "--no-merges", "--format=%H%x1f%an%x1f%ae", f"{base}..{head}")
+          for row in log.splitlines():
+              sha, name, email = row.split("\x1f")
+              wanted = f"signed-off-by: {name} <{email}>".lower()
+              lines = [l.strip().lower() for l in git("show", "-s", "--format=%B", sha).splitlines()]
+              if wanted not in lines:
+                  bad.append((sha, name, email))
+          for sha, name, email in bad:
+              print(f"{sha[:7]}: no 'Signed-off-by: {name} <{email}>' line")
+          if bad:
+              print("Sign off with `git commit -s`; fix old commits with `git rebase --signoff`.")
+              sys.exit(1)
+          print("Every commit is signed off.")
+          PY

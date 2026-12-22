@@ -1,0 +1,6 @@
+{
+  "benchmark.name": "Indici benchmark MSCI",
+  "benchmark.terms": "Leggi prima di accenderlo: le condizioni d'uso di MSCI possono vietare lo scaricamento automatico dei dati dei suoi indici. Questo connettore legge, una volta al giorno per ogni indice, un indirizzo del sito di MSCI che non è un servizio documentato. Se puoi farlo lo devi verificare tu nelle condizioni di MSCI. Senza, la dashboard funziona lo stesso, solo senza il confronto con un indice.",
+  "setting.PROVIDER_BENCHMARK_ENABLED.label": "Usa gli indici benchmark MSCI",
+  "setting.PROVIDER_BENCHMARK_ENABLED.help": "Leggi prima di accenderlo: le condizioni d'uso di MSCI possono vietare lo scaricamento automatico dei dati dei suoi indici. Questo connettore legge, una volta al giorno per ogni indice, un indirizzo del sito di MSCI che non è un servizio documentato. Se puoi farlo lo devi verificare tu nelle condizioni di MSCI. Senza, la dashboard funziona lo stesso, solo senza il confronto con un indice."
+}

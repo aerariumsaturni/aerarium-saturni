@@ -1,0 +1,5 @@
+{
+  "alpiancsv.name": "Alpian (CSV statement upload)",
+  "setting.ALPIAN_UPLOAD_TOKEN.label": "Upload token",
+  "setting.ALPIAN_UPLOAD_TOKEN.help": "Needed only to send statements from a phone shortcut: the same text goes in the shortcut. Use a long random value. Without it, sending from the phone is off."
+}

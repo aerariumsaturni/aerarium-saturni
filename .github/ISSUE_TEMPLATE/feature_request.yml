@@ -1,0 +1,27 @@
+name: Feature request
+description: An idea for the dashboard, the jobs or the docs.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Describe what you want to do, not only how. Never paste credentials, statements or account numbers.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What do you want to do
+      description: The situation and what is hard or missing today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you change
+      description: An idea is enough. Say if you would like to write it yourself.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where
+      options: [Web interface, Jobs and scheduler, Settings page, Report and alerts, Docs, Hosting guides, Other]
+    validations:
+      required: true

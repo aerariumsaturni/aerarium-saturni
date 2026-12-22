@@ -1,0 +1,29 @@
+name: A doc step does not work
+description: A step in the docs fails, is unclear or gives another output than the one shown.
+labels: ["documentation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Every step in the docs has a command and the output you should see. Tell us where yours differs.
+        Replace secrets, names and numbers with invented ones.
+  - type: input
+    id: page
+    attributes:
+      label: Page and step
+      description: The file or link, and the heading of the step.
+    validations:
+      required: true
+  - type: textarea
+    id: expected-got
+    attributes:
+      label: Command, expected output, what you got
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating system running Docker
+      options: [macOS, Linux, Windows, Raspberry Pi, Other]
+    validations:
+      required: true

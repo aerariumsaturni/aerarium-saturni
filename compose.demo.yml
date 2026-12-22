@@ -1,0 +1,46 @@
+# Demo: the dashboard with invented data, and nothing of yours.
+#
+#   docker compose -p aerarium-demo -f compose.demo.yml up -d --build
+#
+# `-p aerarium-demo` keeps it a project of its own even if your `.env` sets COMPOSE_PROJECT_NAME,
+# so it can never replace a container of a real install. It has two containers and no volume:
+# a mock API (web/tests/mock/api-mock.mjs, which makes up its figures from a fixed seed and
+# today's date) and the real web interface. There is no database, and it reads no `.env`,
+# `config/` or `secrets/`. The settings page and the chat need the real services and do not
+# work here. The page is on http://127.0.0.1:3002 (set DEMO_PORT to change the port).
+# Stop and remove it, and the web image it built, with:
+#   docker compose -p aerarium-demo -f compose.demo.yml down --rmi local
+name: aerarium-demo
+
+services:
+  demo-api:
+    image: node:22-alpine
+    command: ["node", "/mock/api-mock.mjs", "8000", "8100"]
+    environment:
+      MOCK_HOST: 0.0.0.0
+    volumes:
+      - ./web/tests/mock/api-mock.mjs:/mock/api-mock.mjs:ro
+    read_only: true
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"require('http').get('http://127.0.0.1:8000/',r=>process.exit(r.statusCode<500?0:1)).on('error',()=>process.exit(1))\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      demo-api:
+        condition: service_healthy
+    environment:
+      API_INTERNAL_URL: http://demo-api:8000
+      CHAT_INTERNAL_URL: http://demo-api:8100
+      NODE_ENV: production
+      PORT: 3000
+    ports:
+      # loopback only, like the real stack
+      - "127.0.0.1:${DEMO_PORT:-3002}:3000"

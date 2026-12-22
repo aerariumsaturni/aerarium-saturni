@@ -1,0 +1,42 @@
+# Contesto di build Docker minimale e SICURO.
+# Privacy: i segreti non devono MAI entrare nell'immagine.
+.env
+.env.*
+!.env.example
+
+# segreti crittografici e backup: MAI nel contesto di build (difesa in profondita').
+# secrets/ arriva solo come bind-mount read-only a runtime.
+secrets
+backups
+# the settings file arrives as a bind mount, never in an image
+config
+*.pem
+*.key
+*.dump
+
+# scratch / VCS / venv
+.git
+.venv
+.superpowers
+.pytest_cache
+**/__pycache__
+**/*.pyc
+
+# non serve nell'immagine API
+**/tests
+web/node_modules
+web/.next
+node_modules
+dumps
+data
+*.db
+*.sqlite
+
+# documentazione e stato (non runtime)
+docs
+state
+tasks
+*.md
+# exception: the report job reads the analyst prompts at runtime
+# (worker/Dockerfile copies report/ into the worker image)
+!report/prompts/*.md

@@ -1,0 +1,17 @@
+{
+  "ibkr.name": "Interactive Brokers",
+  "ibkr.fix.token_expired.title": "The IBKR Flex token has expired",
+  "ibkr.fix.token_expired.steps": "1. In the IBKR Client Portal open Performance & Reports > Flex Queries > Flex Web Service Configuration.\n2. Generate a new token with the longest expiry and no IP restriction.\n3. Put it in the .env file as IBKR_FLEX_TOKEN.\n4. Run only IBKR again: {rerun_command}",
+  "ibkr.fix.token_invalid.title": "The IBKR Flex token is not valid",
+  "ibkr.fix.token_invalid.steps": "1. Check IBKR_FLEX_TOKEN in the .env file: the whole token, no spaces, no quotes.\n2. If in doubt, generate a new one in the Client Portal: Performance & Reports > Flex Queries > Flex Web Service Configuration.\n3. Run only IBKR again: {rerun_command}",
+  "ibkr.fix.query_invalid.title": "The IBKR Flex query is not valid",
+  "ibkr.fix.query_invalid.steps": "1. In the Client Portal open Performance & Reports > Flex Queries and check that your query exists; note its ID.\n2. Put that ID in the .env file as IBKR_FLEX_QUERY_ID.\n3. Run only IBKR again: {rerun_command}",
+  "setting.IBKR_FLEX_TOKEN.label": "Flex token",
+  "setting.IBKR_FLEX_TOKEN.help": "In the IBKR Client Portal: Performance & Reports > Flex Queries > Flex Web Service Configuration. Generate a token with the longest expiry and copy all of it.",
+  "setting.IBKR_FLEX_QUERY_ID.label": "Flex query number",
+  "setting.IBKR_FLEX_QUERY_ID.help": "The Query ID of your activity Flex query, shown in the Client Portal under Performance & Reports > Flex Queries.",
+  "ibkr.fix.token_expired.page": "1. In the IBKR Client Portal open Performance & Reports > Flex Queries > Flex Web Service Configuration.\n2. Generate a new token with the longest expiry and no IP restriction.\n3. Here, press Manage and replace the Flex token.\n4. Press Update now.",
+  "ibkr.fix.token_invalid.page": "1. Press Manage and replace the Flex token: paste all of it, with no spaces or quotes.\n2. If you no longer have it, generate a new one in the IBKR Client Portal: Performance & Reports > Flex Queries > Flex Web Service Configuration.\n3. Press Update now.",
+  "ibkr.fix.query_invalid.page": "1. In the IBKR Client Portal open Performance & Reports > Flex Queries, check that your query exists and note its number.\n2. Here, press Manage and enter it as the Flex query number.\n3. Press Update now.",
+  "ibkr.setup_help": "1. In the IBKR Client Portal open Performance & Reports > Flex Queries and create an activity query in XML format with these sections: Open Positions, Trades, Cash Report, Cash Transactions, Corporate Actions, and the equity summary by report date in base currency. Note its number.\n2. On the same page, under Flex Web Service Configuration, generate a token.\n3. Enter both here."
+}

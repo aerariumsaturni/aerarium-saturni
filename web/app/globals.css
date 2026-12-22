@@ -1,0 +1,87 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* I colori vivono SOLO in app/theme.css. Qui solo regole globali. */
+
+html,
+body {
+  background: var(--bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  -webkit-tap-highlight-color: transparent;
+  overflow-x: hidden;
+}
+
+body {
+  font-family: var(--font-plex-mono), ui-monospace, monospace;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+/* I numeri vivono in mono: tabular-nums tiene le cifre allineate in colonna. */
+.tnum {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}
+
+/* Focus visibile e coerente in tutti i temi (accento = indicatore, >= 3:1). */
+:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Tooltip Recharts: niente outline di default, stile coerente col tema. */
+.recharts-tooltip-wrapper:focus,
+.recharts-surface:focus {
+  outline: none;
+}
+
+/* Rispetta chi preferisce meno movimento. */
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.001ms !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
+/* Selettore tema (guscio UI v3): il bottone del tema attivo si evidenzia dal
+   CSS, cosi' e' giusto gia' al primo paint (data-theme lo mette lo script
+   anti-flash prima che React esista). */
+:root:not([data-theme="dark"]) .tema-btn[data-tema="light"],
+:root[data-theme="dark"] .tema-btn[data-tema="dark"] {
+  background: var(--hdr-bg);
+  color: var(--hdr-fg);
+}
+
+/* Bottone tema del mobile: mostra solo il nome del tema attivo. */
+.tema-nome {
+  display: none;
+}
+:root:not([data-theme="dark"]) .tema-nome[data-tema="light"],
+:root[data-theme="dark"] .tema-nome[data-tema="dark"] {
+  display: inline;
+}
+
+/* Indizio di scorrimento orizzontale (maschera: «black» = opaco, non un colore del tema) (components/v3/Scorrevole.tsx): sfuma il
+   bordo dal lato in cui c'e' altro contenuto. Maschera, non colore: vale per
+   tutti i temi. Barra di scorrimento nascosta (l'indizio e' la sfumatura). */
+.scorrevole {
+  scrollbar-width: none;
+}
+.scorrevole::-webkit-scrollbar {
+  display: none;
+}
+.scorrevole[data-sfuma="dx"] {
+  -webkit-mask-image: linear-gradient(to right, black calc(100% - 40px), transparent);
+  mask-image: linear-gradient(to right, black calc(100% - 40px), transparent);
+}
+.scorrevole[data-sfuma="sx"] {
+  -webkit-mask-image: linear-gradient(to left, black calc(100% - 40px), transparent);
+  mask-image: linear-gradient(to left, black calc(100% - 40px), transparent);
+}
+.scorrevole[data-sfuma="entrambi"] {
+  -webkit-mask-image: linear-gradient(to right, transparent, black 40px, black calc(100% - 40px), transparent);
+  mask-image: linear-gradient(to right, transparent, black 40px, black calc(100% - 40px), transparent);
+}

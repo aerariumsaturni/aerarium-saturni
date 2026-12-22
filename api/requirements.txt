@@ -1,0 +1,15 @@
+# Dipendenze dell'API FastAPI read-only.
+# Installare nel venv: .venv/bin/pip install -r api/requirements.txt
+
+fastapi==0.115.12
+uvicorn[standard]==0.34.3
+psycopg[binary]==3.2.13
+
+# Monte Carlo: unica dipendenza numerica nuova, SOLO
+# nell'immagine api (il calcolo e' on-demand nell'endpoint, i job non la usano
+# — scelta voluta). Ha wheel cp313 manylinux2014
+# per aarch64 e x86_64 (python:3.13-slim).
+numpy==2.2.6
+
+# IANA time zones for zoneinfo (APP_TIMEZONE), same pin as requirements.txt.
+tzdata==2025.2

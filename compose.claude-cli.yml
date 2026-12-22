@@ -1,0 +1,30 @@
+# Optional overlay: a worker image with the Claude CLI, and your Claude login mounted read-only.
+#   CLAUDE_CONFIG_DIR=$HOME/.claude docker compose -f docker-compose.yml -f compose.claude-cli.yml up -d --build
+# The CLI is installed from Anthropic's apt repository (see worker/Dockerfile). Nothing is
+# copied into the image: the login is read from the mounted directory at run time.
+x-claude-cli-build: &claude_cli_build
+  args:
+    WITH_CLAUDE_CLI: "true"
+
+services:
+  scheduler:
+    build: *claude_cli_build
+    volumes:
+      - ${CLAUDE_CONFIG_DIR}:/root/.claude:ro
+  ingestion:
+    build: *claude_cli_build
+    volumes:
+      - ${CLAUDE_CONFIG_DIR}:/root/.claude:ro
+  report:
+    build: *claude_cli_build
+    volumes:
+      - ${CLAUDE_CONFIG_DIR}:/root/.claude:ro
+  monitor:
+    build: *claude_cli_build
+  backup:
+    build: *claude_cli_build
+  cli:
+    build: *claude_cli_build
+  # Same image tag as the others: without this line it could be rebuilt without the CLI.
+  control:
+    build: *claude_cli_build

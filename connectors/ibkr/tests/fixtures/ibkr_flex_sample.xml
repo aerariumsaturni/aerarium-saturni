@@ -1,0 +1,218 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  SYNTHETIC FIXTURE - NOT a real Interactive Brokers export. All accounts, ISINs,
+  contract ids, amounts and dates are invented.
+  FIXTURE SINTETICA - NON è un export reale di Interactive Brokers.
+  Costruita sullo schema Flex Web Service v3
+  documentato. Nomi di elementi/attributi verificati contro il parser ufficiale
+  `csingley/ibflex` (Types.py) e la documentazione IBKR.
+  Valori (account, ISIN, conid, importi) sono inventati e plausibili, solo per i
+  test del parser. Sottoinsieme degli attributi reali: gli elementi
+  espongono molti più attributi di quelli qui presenti.
+  Valuta base ipotizzata del conto: EUR.
+-->
+<FlexQueryResponse queryName="DashboardDaily" type="AF">
+  <FlexStatements count="1">
+    <FlexStatement accountId="U1234567" fromDate="20260620" toDate="20260620" period="LastBusinessDay" whenGenerated="20260621;120000">
+
+      <EquitySummaryInBase>
+        <!--
+          STORICO: su una Flex Query a INTERVALLO l'export espone UNA riga per ogni
+          giorno. Qui simuliamo 3 giorni distinti per testare la curva Net Worth nel
+          tempo (normalize() deve emettere 1 snapshot per reportDate). La riga del
+          20260620 resta l'ultima/corrente (i test sul NAV corrente usano quella).
+        -->
+        <EquitySummaryByReportDateInBase
+          accountId="U1234567"
+          currency="EUR"
+          reportDate="20260618"
+          cash="14980.10"
+          cashLong="14980.10"
+          cashShort="0"
+          stock="83120.00"
+          stockLong="83120.00"
+          stockShort="0"
+          options="0"
+          bonds="0"
+          funds="0"
+          dividendAccruals="100.00"
+          interestAccruals="2.90"
+          total="98100.10"
+          totalLong="98100.10"
+          totalShort="0" />
+        <EquitySummaryByReportDateInBase
+          accountId="U1234567"
+          currency="EUR"
+          reportDate="20260619"
+          cash="15110.25"
+          cashLong="15110.25"
+          cashShort="0"
+          stock="83990.50"
+          stockLong="83990.50"
+          stockShort="0"
+          options="0"
+          bonds="0"
+          funds="0"
+          dividendAccruals="110.00"
+          interestAccruals="3.00"
+          total="99100.75"
+          totalLong="99100.75"
+          totalShort="0" />
+        <EquitySummaryByReportDateInBase
+          accountId="U1234567"
+          currency="EUR"
+          reportDate="20260620"
+          cash="15230.45"
+          cashLong="15230.45"
+          cashShort="0"
+          stock="84510.20"
+          stockLong="84510.20"
+          stockShort="0"
+          options="0"
+          bonds="0"
+          funds="0"
+          dividendAccruals="120.00"
+          interestAccruals="3.10"
+          total="99863.75"
+          totalLong="99863.75"
+          totalShort="0" />
+      </EquitySummaryInBase>
+
+      <CashReport>
+        <CashReportCurrency
+          accountId="U1234567"
+          currency="BASE_SUMMARY"
+          fromDate="20260620"
+          toDate="20260620"
+          startingCash="15010.30"
+          endingCash="15230.45"
+          endingSettledCash="15230.45"
+          deposits="0"
+          withdrawals="0"
+          dividends="220.15"
+          brokerInterest="0"
+          netTradesSales="0"
+          netTradesPurchases="0"
+          levelOfDetail="BaseCurrency" />
+        <CashReportCurrency
+          accountId="U1234567"
+          currency="EUR"
+          fromDate="20260620"
+          toDate="20260620"
+          startingCash="9010.30"
+          endingCash="9230.45"
+          endingSettledCash="9230.45"
+          deposits="0"
+          withdrawals="0"
+          dividends="220.15"
+          brokerInterest="0"
+          netTradesSales="0"
+          netTradesPurchases="0"
+          levelOfDetail="Currency" />
+        <CashReportCurrency
+          accountId="U1234567"
+          currency="USD"
+          fromDate="20260620"
+          toDate="20260620"
+          startingCash="6500.00"
+          endingCash="6500.00"
+          endingSettledCash="6500.00"
+          deposits="0"
+          withdrawals="0"
+          dividends="0"
+          brokerInterest="0"
+          netTradesSales="0"
+          netTradesPurchases="0"
+          levelOfDetail="Currency" />
+      </CashReport>
+
+      <OpenPositions>
+        <OpenPosition
+          accountId="U1234567"
+          currency="USD"
+          fxRateToBase="0.92"
+          reportDate="20260620"
+          symbol="VWCE"
+          description="VANGUARD FTSE ALL-WORLD UCITS ETF"
+          conid="312154871"
+          securityID="IE00BK5BQT80"
+          securityIDType="ISIN"
+          isin="IE00BK5BQT80"
+          cusip=""
+          figi="BBG00NMNQXX1"
+          listingExchange="AEB"
+          multiplier="1"
+          position="450"
+          markPrice="118.42"
+          positionValue="53289.00"
+          positionValueInBase="49025.88"
+          openPrice="102.10"
+          costBasisPrice="102.10"
+          costBasisMoney="45945.00"
+          fifoPnlUnrealized="7344.00"
+          percentOfNAV="49.09"
+          side="Long"
+          assetCategory="STK"
+          subCategory="ETF"
+          openDateTime="20240115;093000" />
+        <OpenPosition
+          accountId="U1234567"
+          currency="USD"
+          fxRateToBase="0.92"
+          reportDate="20260620"
+          symbol="AAPL"
+          description="APPLE INC"
+          conid="265598"
+          securityID="US0378331005"
+          securityIDType="ISIN"
+          isin="US0378331005"
+          cusip="037833100"
+          figi="BBG000B9XRY4"
+          listingExchange="NASDAQ"
+          multiplier="1"
+          position="80"
+          markPrice="214.55"
+          positionValue="17164.00"
+          positionValueInBase="15790.88"
+          openPrice="175.20"
+          costBasisPrice="175.20"
+          costBasisMoney="14016.00"
+          fifoPnlUnrealized="3148.00"
+          percentOfNAV="15.81"
+          side="Long"
+          assetCategory="STK"
+          subCategory="COMMON"
+          openDateTime="20231003;100500" />
+        <OpenPosition
+          accountId="U1234567"
+          currency="EUR"
+          fxRateToBase="1"
+          reportDate="20260620"
+          symbol="IWDA"
+          description="ISHARES CORE MSCI WORLD UCITS ETF"
+          conid="100292038"
+          securityID="IE00B4L5Y983"
+          securityIDType="ISIN"
+          isin="IE00B4L5Y983"
+          cusip=""
+          figi="BBG000RMWQD4"
+          listingExchange="AEB"
+          multiplier="1"
+          position="200"
+          markPrice="98.47"
+          positionValue="19694.00"
+          positionValueInBase="19694.00"
+          openPrice="84.30"
+          costBasisPrice="84.30"
+          costBasisMoney="16860.00"
+          fifoPnlUnrealized="2834.00"
+          percentOfNAV="19.72"
+          side="Long"
+          assetCategory="STK"
+          subCategory="ETF"
+          openDateTime="20230510;110000" />
+      </OpenPositions>
+
+    </FlexStatement>
+  </FlexStatements>
+</FlexQueryResponse>

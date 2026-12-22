@@ -1,0 +1,34 @@
+name: Translation
+description: Add a language or fix a text in an existing one.
+labels: ["translation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English is the source and Italian is complete. Read docs/en/contributing/translations.md
+        first: languages are discovered from the catalog files, so a new one needs no code change.
+  - type: input
+    id: language
+    attributes:
+      label: Language
+      description: The language code, for example `pt-BR`.
+    validations:
+      required: true
+  - type: dropdown
+    id: scope
+    attributes:
+      label: What to translate
+      multiple: true
+      options:
+        - Program texts (locales/*.json)
+        - Documentation (docs/)
+        - A wrong text in an existing language
+    validations:
+      required: true
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Can you help
+      options:
+        - label: I will send the pull request.
+        - label: I can review other people's translations in this language.

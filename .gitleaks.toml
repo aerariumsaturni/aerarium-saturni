@@ -1,0 +1,13 @@
+# gitleaks config: default rules plus the invented placeholder secrets used by tests.
+title = "Aerarium Saturni"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Invented placeholder secrets in tests (redaction and settings checks)"
+condition = "OR"
+regexes = [
+  '''abcdef123456''',
+  '''canary-[a-z]+-\d+''',
+]

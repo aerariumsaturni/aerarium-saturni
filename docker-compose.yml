@@ -1,0 +1,394 @@
+# docker-compose.yml — infra dati
+# Storage = PostgreSQL, fonte di verità. Volume persistente.
+# Le credenziali arrivano da .env (git-ignored): MAI valori in chiaro qui.
+name: aerarium-saturni
+
+# One image for every job (worker/Dockerfile). The services below share the tag, so
+# `docker compose up -d --build` builds it once.
+x-worker: &worker
+  image: aerarium-saturni-worker:local
+  build:
+    context: .
+    dockerfile: worker/Dockerfile
+
+services:
+  postgres:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      # esposto solo su localhost: la dashboard non va su internet pubblico
+      - "127.0.0.1:5432:5432"
+    volumes:
+      # volume persistente per i dati
+      - pgdata:/var/lib/postgresql/data
+      # schema applicato all'init del container (solo al primo avvio, db vuoto)
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/00-schema.sql:ro
+      # crea il DB applicativo di Metabase su un volume vuoto (deploy puliti su qualunque host)
+      - ./db/01-metabase-db.sql:/docker-entrypoint-initdb.d/01-metabase-db.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # Visualizzazione/BI. Edizione OSS, application DB su Postgres dedicato.
+  metabase:
+    image: metabase/metabase:v0.62.2.8
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # Application DB di Metabase = Postgres dedicato (NON H2), stesso server, DB separato
+      MB_DB_TYPE: postgres
+      MB_DB_DBNAME: metabase
+      MB_DB_HOST: postgres
+      MB_DB_PORT: 5432
+      MB_DB_USER: ${POSTGRES_USER}
+      MB_DB_PASS: ${POSTGRES_PASSWORD}
+    ports:
+      # solo loopback: l'accesso da remoto passa da un tunnel o da un reverse proxy
+      - "127.0.0.1:3000:3000"
+    healthcheck:
+      # /api/health ritorna {"status":"ok"} quando Metabase e' pronto
+      test: ["CMD", "curl", "-sf", "http://localhost:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 90s
+
+  # API read-only delle metriche. Legge Postgres via rete Docker
+  # interna; esposta SOLO su loopback. Segreti da env (.env), mai nell'immagine.
+  api:
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      # dentro la rete Docker il DB è raggiungibile dal nome del servizio
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      # Valuta di visualizzazione: default e valute del selettore.
+      DISPLAY_CCY_DEFAULT: ${DISPLAY_CCY_DEFAULT:-EUR}
+      DISPLAY_CCY_ALLOWED: ${DISPLAY_CCY_ALLOWED:-EUR,CHF}
+      # Upload estratto Alpian dal Comando rapido: vuoto = endpoint spento (503).
+      ALPIAN_UPLOAD_TOKEN: ${ALPIAN_UPLOAD_TOKEN:-}
+      # Names of your own accounts, to recognise transfers between them (analytics).
+      TOPUP_OWNER_NAMES: ${TOPUP_OWNER_NAMES:-}
+      # First day of full bank coverage (YYYY-MM-DD); empty = from the first movement.
+      COPERTURA_BANCARIA_PIENA_DA: ${COPERTURA_BANCARIA_PIENA_DA:-}
+      # Language and time zone of the dashboard: the web reads them from the API's answer, so the
+      # page works in the right language even when the settings service is down.
+      APP_LANGUAGE: ${APP_LANGUAGE:-en}
+      APP_TIMEZONE: ${APP_TIMEZONE:-UTC}
+      # Whether the dashboard asks for the settings password: `web` asks the API when `control` is down.
+      DASHBOARD_LOGIN_REQUIRED: ${DASHBOARD_LOGIN_REQUIRED:-false}
+    volumes:
+      # Only the keys the API reads (display currency, upload token, owner names, coverage
+      # date, language, time zone): the control
+      # service writes this copy, the API never sees the rest of the settings file.
+      - ./config/api:/app/config:ro
+    ports:
+      # solo loopback: come postgres/metabase, mai su internet pubblico
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://localhost:8000/health').read()\""]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # Frontend custom Next.js. Legge SOLO dall'API,
+  # mai da Postgres. Esposto SOLO su loopback: la porta interna 3000 e
+  # mappata su 127.0.0.1:3001 (3000 host e gia di Metabase). Nessun segreto:
+  # l'unica env e l'URL interno dell'API sulla rete Docker.
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      # dentro la rete Docker l'API e raggiungibile dal nome del servizio
+      API_INTERNAL_URL: http://api:8000
+      # il servizio chat gira sull'HOST (fuori Docker): host-gateway lo raggiunge
+      CHAT_INTERNAL_URL: http://host.docker.internal:8100
+      # The settings service. No depends_on: the dashboard works without it.
+      CONTROL_INTERNAL_URL: http://control:8200
+      NODE_ENV: production
+      PORT: 3000
+    extra_hosts:
+      # portabilità Linux/WSL: mappa host.docker.internal al gateway dell'host
+      - "host.docker.internal:host-gateway"
+    networks:
+      - default
+      # Shared with `tailscale` only, which is on no other network of the application.
+      - remote
+    ports:
+      # loopback only: la dashboard non va su internet pubblico
+      - "127.0.0.1:3001:3000"
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"require('http').get('http://localhost:3000/',r=>process.exit(r.statusCode<500?0:1)).on('error',()=>process.exit(1))\""]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 25s
+
+  # --- WORKER SERVICES ------------------------------------------------------
+  # One image (worker/Dockerfile), one entrypoint per service. After `git pull`:
+  #   docker compose up -d --build
+
+  # The scheduler runs every scheduled job (ingestion, backup, gates, report) at the times set in
+  # .env (SCHEDULE_*). Its settings come from env_file only: an unset SCHEDULE_* key keeps its code
+  # default, an empty one disables the job, so none of them is interpolated here.
+  #   docker compose run --rm scheduler --list
+  #   docker compose run --rm scheduler --run backup
+  # init: true gives it a signal-forwarding PID 1 that reaps zombie children (Ctrl-C and SIGTERM
+  # stop the running job's process group). The PG* variables and ./backups serve jobs/backup.sh.
+  scheduler:
+    <<: *worker
+    restart: unless-stopped
+    init: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint: ["python", "-u", "-m", "scheduler"]
+    command: ["--loop"]
+    env_file: .env
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      ENABLEBANKING_PRIVATE_KEY_PATH: /app/secrets/enablebanking_private.pem
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+      FINTECH_DB: ${POSTGRES_DB}
+      METABASE_DB: metabase
+      BACKUP_GPG_RECIPIENT: ${BACKUP_GPG_RECIPIENT:-}
+      BACKUP_GPG_PUBKEY_FILE: ${BACKUP_GPG_PUBKEY_FILE:-}
+      BACKUP_OFFSITE_DIR: ${BACKUP_OFFSITE_DIR:-}
+    volumes:
+      - ./secrets:/app/secrets:ro
+      # Values saved from the settings page; read again at every tick.
+      - ./config:/app/config:ro
+      - ./data/alpian:/app/data/alpian
+      - ./data/report-fallback:/app/data/report-fallback
+      # Statements the settings page stored for import (the scheduler only reads them).
+      - ./data/import:/app/data/import:ro
+      - ./backups:/backups
+
+  # The settings service: password, settings, connectors. Only `web` calls it, over the Compose
+  # network: it publishes no port and has no Docker socket. On first use it prints a setup code:
+  #   docker compose logs control
+  # Forgotten password: docker compose run --rm cli reset-password
+  # It starts even when the database is down, and nothing depends on it.
+  control:
+    <<: *worker
+    restart: unless-stopped
+    entrypoint: ["python", "-u", "-m", "control"]
+    env_file: .env
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      ENABLEBANKING_PRIVATE_KEY_PATH: /app/secrets/enablebanking_private.pem
+      # Checking a password takes 16 MB for a moment: give large blocks back at once.
+      MALLOC_MMAP_THRESHOLD_: 1048576
+    volumes:
+      # Written by the page: settings and password, bank consents and key, uploaded statements.
+      - ./config:/app/config
+      - ./secrets:/app/secrets
+      - ./data/import:/app/data/import
+      - ./data/alpian:/app/data/alpian
+      # Only to list the dumps.
+      - ./backups:/backups:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8200/health', timeout=4).read()"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # Remote access: puts the dashboard on your own Tailscale network, and only there. Turn it on and
+  # off from the settings page (Remote access). While it is off only a small waiting script runs.
+  # It publishes no port, has no device and no privilege over the host. Your Tailscale network gets
+  # `web` and nothing else, and the only other service on this container's network is `web`.
+  # That is not isolation from the host: on Docker Desktop any container can open the ports
+  # published on 127.0.0.1 (database, API, Metabase) through host.docker.internal. Pointing that
+  # name elsewhere with extra_hosts does not help, its address still answers (tried 2026-12-22);
+  # an `internal` network would, but it also cuts Tailscale off. The two capabilities are among the ones
+  # Docker gives by default: NET_RAW lets Tailscale open its connections on kernels before 5.7,
+  # DAC_OVERRIDE lets it write in config/remote when that folder belongs to your user.
+  # Version and digest from hub.docker.com/r/tailscale/tailscale, 2026-12-22. Before changing them
+  # read the notes at the top of remote/tailscale.sh.
+  tailscale:
+    image: tailscale/tailscale:v1.106.6@sha256:b6f00ab1c0a8423591e587847c58ac21f64c043fc644a161a7f85791dbd94f45
+    restart: unless-stopped
+    init: true
+    entrypoint: ["sh", "/app/tailscale.sh"]
+    labels:
+      # Start of the script's SHA-256. Docker Compose does not notice that a mounted file has
+      # changed: this line does, so `docker compose up -d` replaces the container after an
+      # update. core/tests/test_compose_worker.py says the value to write.
+      aerarium.script: "2403c7fed8ea86ef"
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [NET_RAW, DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
+    networks:
+      - remote
+    tmpfs:
+      - /run
+      - /tmp
+    volumes:
+      - ./remote/tailscale.sh:/app/tailscale.sh:ro
+      # What the page asks and what this service answers. Not the rest of config/.
+      - ./config/remote:/config/remote
+      # The login of this machine in your Tailscale account.
+      - tailscale:/var/lib/tailscale
+
+  # Ingestion on demand: ecb -> ibkr -> enablebanking -> ... in the fixed order.
+  # Same as the scheduler's `ingest` job. No secret in the image: secrets/ is a read-only mount.
+  #   docker compose run --rm ingestion
+  ingestion:
+    <<: *worker
+    profiles: ["jobs"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint: ["python", "-u", "/app/run_ingestion.py"]
+    env_file: .env
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      ENABLEBANKING_PRIVATE_KEY_PATH: /app/secrets/enablebanking_private.pem
+    volumes:
+      - ./secrets:/app/secrets:ro
+      - ./config:/app/config:ro
+      # Alpian statements: drop them in data/alpian/inbox, the `alpiancsv` step imports and moves
+      # them to data/alpian/importati (so not read-only). Create the folders first, or Docker
+      # creates them as root.
+      - ./data/alpian:/app/data/alpian
+
+  # Command-line tools for every provider, identical on Windows, macOS and Linux:
+  #   docker compose run --rm cli <provider> <module> [args...]
+  #   docker compose run --rm cli enablebanking consenso stato
+  #   docker compose run --rm cli migrate
+  # core/cli.py runs only the modules a provider lists in `cli_modules`. ./secrets is writable (a
+  # consent renewal rewrites the session file); ./connectors is mounted read-only so a code
+  # change needs no rebuild.
+  cli:
+    <<: *worker
+    profiles: ["tools"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint: ["python", "-m", "core.cli"]
+    env_file: .env
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      ENABLEBANKING_PRIVATE_KEY_PATH: /app/secrets/enablebanking_private.pem
+    volumes:
+      - ./secrets:/app/secrets
+      # The only service besides `control` that writes the settings file (read-write).
+      - ./config:/app/config
+      - ./connectors:/app/connectors:ro
+      # History importers (revolutcsv, buddybankpdf): put the statement in data/import.
+      - ./data/import:/app/data/import:ro
+
+  # Monthly report by email: one-shot, no port, reads Postgres and sends through your SMTP.
+  #   docker compose run --rm report                  # previous month
+  #   docker compose run --rm report --mese 2026-06
+  report:
+    <<: *worker
+    profiles: ["jobs"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint: ["python", "-u", "-m", "report.run"]
+    env_file: .env
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+    volumes:
+      - ./config:/app/config:ro
+      # Delivery failure fallback: the undelivered HTML lands in data/report-fallback/ on the host.
+      # Only that subfolder is mounted: data/ also holds exports the job must not see.
+      - ./data/report-fallback:/app/data/report-fallback
+
+  # The monitor (Guardiano): checks every source, opens and closes incidents, sends the alerts
+  # and resends the monthly report once a manual source has arrived. Long-running, no port.
+  #   docker compose up -d monitor
+  #   docker compose run --rm monitor --once --dry-run     # print the alerts, send nothing
+  # ./secrets is read-only (the consent check reads the Enable Banking session file); ./data is
+  # mounted read-only at MONITOR_DISK_PATH, which is the disk whose usage the monitor checks.
+  monitor:
+    <<: *worker
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    entrypoint: ["python", "-u", "-m", "monitor.run"]
+    command: ["--loop"]
+    env_file: .env
+    environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+    volumes:
+      - ./secrets:/app/secrets:ro
+      - ./config:/app/config:ro
+      - ./data:${MONITOR_DISK_PATH:-/data}:ro
+
+  # Backup on demand: pg_dump -Fc of fintech + metabase, retention (14 days), automatic restore
+  # test. The worker carries the PostgreSQL 16 client, so the dumps match the server.
+  #   docker compose run --rm backup
+  backup:
+    <<: *worker
+    profiles: ["jobs"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-14}
+      FINTECH_DB: ${POSTGRES_DB}
+      METABASE_DB: metabase
+      POSTGRES_HOST: postgres
+      # Encryption at rest and off-site copy (opt-in). Empty = off. To turn them on, set
+      # the values in .env and add bind mounts for the public key and the off-site destination.
+      BACKUP_GPG_RECIPIENT: ${BACKUP_GPG_RECIPIENT:-}
+      BACKUP_GPG_PUBKEY_FILE: ${BACKUP_GPG_PUBKEY_FILE:-}
+      BACKUP_OFFSITE_DIR: ${BACKUP_OFFSITE_DIR:-}
+    volumes:
+      - ./backups:/backups
+      - ./config:/app/config:ro
+      #   - ./secrets/backup_pubkey.asc:/run/backup_pubkey.asc:ro   # gpg PUBLIC key
+      #   - /path/to/offsite:/offsite                               # off-site disk or NAS
+    # jobs.run_backup applies the settings file, then runs jobs/backup.sh.
+    entrypoint: ["python", "-m", "jobs.run_backup"]
+
+networks:
+  remote:
+
+volumes:
+  pgdata:
+  tailscale:

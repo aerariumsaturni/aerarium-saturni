@@ -1,0 +1,11 @@
+# Optional overlay for a small host: Metabase is the only heavy service (over 1 GB of RAM once
+# it has warmed up), so it does not start with `docker compose up -d`. The dashboard, the API,
+# the scheduler and the monitor do not need it. Add it to COMPOSE_FILE in .env (see "Extra
+# Compose files" in .env.example) so it applies to every docker compose command:
+#   COMPOSE_FILE=docker-compose.yml:compose.no-metabase.yml      (separator `;` on Windows)
+# To start Metabase when you want to explore the data:
+#   docker compose --profile metabase up -d metabase
+# Its database `metabase` stays in PostgreSQL and the backup job still dumps it.
+services:
+  metabase:
+    profiles: ["metabase"]

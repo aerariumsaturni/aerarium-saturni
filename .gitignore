@@ -1,0 +1,55 @@
+.env
+.env.*
+*.env
+!.env.example
+# dati e dump
+*.sqlite
+*.db
+dumps/
+data/
+# XML storici IBKR scaricati a mano per il backfill: dati sensibili
+data/ibkr-storico/
+*.parquet
+# backup di produzione (pg_dump -Fc): dump locali, MAI versionati.
+# Ignora il CONTENUTO di backups/ ma tiene la cartella via .gitkeep (la negazione
+# funziona solo se la dir stessa non e' ignorata: per questo backups/* e non backups/).
+backups/*
+!backups/.gitkeep
+*.dump
+# python
+__pycache__/
+*.pyc
+.venv/
+# brainstorming visual companion (mockup effimeri, non vanno versionati)
+.superpowers/
+# node / frontend custom
+node_modules/
+web/node_modules/
+web/.next/
+# values saved from the settings page (may hold secrets)
+/config/
+# segreti crittografici (chiavi private, certificati) — MAI versionati
+secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+
+# build incrementale TypeScript (frontend)
+web/tsconfig.tsbuildinfo
+*.tsbuildinfo
+
+# macOS
+.DS_Store
+**/.DS_Store
+
+# override compose locale per-macchina (es. bind-mount cifratura/off-site backup sul server)
+docker-compose.override.yml
+.claude/worktrees/
+
+# Uscite accidentali degli script di screenshot (web/tests/mock): mai versionare.
+web/http:/
+web/https:/
+web/online/
+web/offline/
+web/*.png
