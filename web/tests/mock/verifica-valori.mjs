@@ -70,6 +70,9 @@ for (const r of ["1M", "YTD", "MAX"]) {
   const co = await j("/api/costi?ccy=CHF");
   c(html, numCH(co.totale), `${r} costi totale`);
   for (const x of co.per_rotta) c(html, numCH(x.commissioni), `${r} rotta ${x.rotta}`);
+  const rg = await j("/api/realized?ccy=CHF");
+  c(html, numCH(rg.realized), `${r} realizzato totale`);
+  for (const x of rg.securities) c(html, numCH(x.realized), `${r} realizzato ${x.symbol}`);
 }
 console.log(`valori trovati ${ok}, mancanti ${ko}`);
 process.exit(ko ? 1 : 0);

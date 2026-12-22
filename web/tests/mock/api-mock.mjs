@@ -8,6 +8,7 @@
 //                      compose.demo.yml)
 //   MOCK_LANG=en|it -> APP_LANGUAGE dichiarata da /api/valute e lingua delle note (default en);
 //                      a runtime: POST /__mock {"language": "it"}
+//   POST /__mock {"realized": "gaps"|"full"} -> guadagni realizzati con anni mancanti, o completi
 // Poi:  API_INTERNAL_URL=http://127.0.0.1:8799 CHAT_INTERNAL_URL=http://127.0.0.1:8798 npm start
 
 import { createServer } from "node:http";
@@ -459,6 +460,49 @@ function costi(q) {
     ...meta(q.get("ccy") || "EUR"),
   };
 }
+// Guadagni realizzati: vendite inventate [data, tipo, quantita', prezzo, commissione, risultato] nella
+// valuta del titolo. GAPS (POST /__mock {"realized": "gaps"}) = due anni non ancora letti.
+let GAPS = false;
+const VENDITE = [
+  { id: "9001", symbol: "EXTK", former: [], isin: "XS0000000005", currency: "USD", righe: [[`${ANNO}-03-17`, "sale", 4, 188.4, -1, 68.6], [`${ANNO - 1}-11-06`, "sale", 2.5, 179.2, -1, 19.5]] },
+  { id: "9002", symbol: "EXNW", former: ["EXOL"], isin: "XS0000000012", currency: "USD", righe: [[`${ANNO}-06-10`, "sale", 12, 41.3, -1.2, 96.4], [`${ANNO - 1}-09-18`, "sale", 90, 4.1, -1, -38.7]] },
+  { id: "9003", symbol: "EXAQ", former: [], isin: "XS0000000013", currency: "CHF", righe: [[`${ANNO - 1}-05-21`, "corporate_action", 25, null, null, 212.5]] },
+  { id: "9004", symbol: "EXFD", former: [], isin: "XS0000000004", currency: "CHF", righe: [[`${ANNO}-02-04`, "sale", 10, 77.9, -5.5, -57.5]] },
+];
+function realized(q) {
+  const anno = q.get("anno") ? +q.get("anno") : null;
+  const ccy = q.get("ccy") || "EUR";
+  const f = fattore(ccy);
+  const somma = (xs) => ({ realized: r2(xs.reduce((s, x) => s + x.realized, 0)), sales_count: xs.length, unconverted: [], without_pnl: 0 });
+  const tutti = VENDITE.map(({ righe, former, currency, ...t }) => ({
+    ...t, former_symbols: former, closed: !TITOLI.some((x) => x.symbol === t.symbol),
+    sales: righe.map(([date, kind, quantity, price, commission, pnl]) => ({
+      date, kind, quantity, price, currency, commission, commission_currency: currency,
+      realized: r2(pnl * FX[currency] * f), realized_native: pnl,
+    })),
+  }));
+  const vendite = (a) => tutti.flatMap((t) => t.sales).filter((x) => a == null || x.date.startsWith(String(a)));
+  const letti = [ANNO, ANNO - 1].map((a) => ({
+    anno: a, ...somma(vendite(a)), complete: true, status: "ok", first_day: `${a}-01-01`,
+    last_day: a === ANNO ? giorniFa(1) : `${a}-12-31`, missing_field: [],
+  }));
+  const mancanti = GAPS ? [ANNO - 2, ANNO - 3].map((a) => ({
+    anno: a, realized: null, sales_count: 0, unconverted: [], without_pnl: 0, complete: false, status: "refused", first_day: null, last_day: null, missing_field: [],
+  })) : [];
+  const scelti = tutti.map((t) => ({ ...t, sales: t.sales.filter((x) => anno == null || x.date.startsWith(String(anno))) })).filter((t) => t.sales.length)
+    .map((t) => ({ ...t, ...somma(t.sales) })).sort((a, b) => b.realized - a.realized);
+  const manca = mancanti.some((y) => y.anno === anno);
+  return {
+    anno, ...somma(vendite(anno)), ...(manca ? { realized: null } : {}), securities: scelti, per_anno: [...letti, ...mancanti],
+    positions: allocation(q).holdings.map((h) => {
+      const r = somma(tutti.find((t) => t.symbol === h.symbol)?.sales ?? []).realized;
+      const u = r2((h.pnl * h.value) / h.market_value);
+      return { symbol: h.symbol, realized: r, unrealized: u, total: r2(r + u) };
+    }),
+    coverage: { complete: !GAPS, complete_from: ANNO - 1, missing: mancanti.map((y) => y.anno) },
+    ...meta(ccy),
+  };
+}
 const SPESE_ANNUE_CHF = 36800;
 function fire(q) {
   const ccy = q.get("ccy") || "EUR";
@@ -541,6 +585,7 @@ const ROTTE = {
   "/api/benchmark": (q) => [200, benchmark(q)],
   "/api/dividends": (q) => [200, dividends(q)],
   "/api/costi": (q) => [200, costi(q)],
+  "/api/realized": (q) => [200, realized(q)],
   "/api/fire": (q) => [200, fire(q)],
   "/api/montecarlo": (q) => [200, montecarlo(q)],
   "/api/liquidity": (q) => [200, liquidity(q)],
@@ -573,7 +618,8 @@ createServer((req, res) => {
     req.on("data", (c) => (dati += c));
     req.on("end", () => {
       try {
-        const l = JSON.parse(dati).language;
+        const { language: l, realized: g } = JSON.parse(dati);
+        if (g !== undefined) GAPS = g === "gaps";
         if (l === "it" || l === "en") LINGUA = l;
       } catch {}
       rispondi([200, { language: LINGUA }]);
