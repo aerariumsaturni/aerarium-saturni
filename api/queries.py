@@ -31,6 +31,15 @@ from analytics.benchmark import rebase_to_100
 from analytics.contributions import median_monthly_deposits
 from analytics.fire import fi_scenarios, fire_number, fire_progress
 from analytics.montecarlo import daily_returns_from_index, run_montecarlo
+from analytics.realized import (
+    Position,
+    Row,
+    decimal,
+    group_securities,
+    node,
+    year_complete,
+)
+from analytics.realized import sales as realized_sales
 from analytics.twr import align_flows, drop_leading_zero_navs, twr_index, twr_return
 from analytics.valuta import EUR, Convertitore, carica_serie_nav, segmenti_nav
 from analytics.xirr import xirr as calc_xirr
@@ -1914,4 +1923,147 @@ def get_costi(conn: Any, anno: Optional[int] = None, ccy: str = EUR) -> dict:
         "per_rotta": per_rotta,
         "per_anno": per_anno,
         **_meta_valuta(conv, data_rif),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Realized gains
+# ---------------------------------------------------------------------------
+
+_REALIZED_COLS = ("transaction_id", "kind", "trade_id", "action_id", "transaction_type", "date",
+                  "symbol", "conid", "isin", "quantity", "price", "currency", "commission",
+                  "commission_currency", "realized", "fx_rate", "base_currency")
+_REALIZED_NUMBERS = ("quantity", "price", "commission", "realized", "fx_rate")
+
+
+def get_realized(conn: Any, anno: int | None = None, ccy: str = EUR) -> dict[str, Any]:
+    """Realized gains and losses per security, per sale and per year, as IBKR states them.
+
+    `realized` is IBKR's `fifoPnlRealized`: net of commissions, never recalculated here. It is
+    converted on the day of the sale (the rate of the IBKR row when the display currency is the
+    row's base currency, the ECB rate otherwise). What cannot be converted stays in its own
+    currency (`unconverted`) and out of the totals. `positions` (the gains of what is held today)
+    and `per_anno` always speak of every year, `anno` narrows the rest. A year not read from IBKR
+    has no total: null, not zero.
+    """
+    conv = Convertitore.da_db(conn, ccy)
+    cur = _cursor(conn)
+    cur.execute(f"SELECT {', '.join(_REALIZED_COLS)} FROM realized_pnl")
+    rows = []
+    for r in _rows(cur):
+        v = dict(zip(_REALIZED_COLS, r))
+        v["date"] = _to_date(v["date"])
+        rows.append(Row(**v | {c: decimal(v[c]) for c in _REALIZED_NUMBERS}))
+    cur.execute("SELECT symbol, conid, isin, quantity, as_of_date FROM positions "
+                "WHERE as_of_date = (SELECT MAX(as_of_date) FROM positions)")
+    held = [Position(symbol, conid, isin, _to_date(d))
+            for symbol, conid, isin, quantity, d in _rows(cur) if _f(quantity)]
+    cur.execute("SELECT year, first_day, last_day, status, detail FROM realized_coverage")
+    coverage = {int(y): ((_to_date(a), _to_date(b)) if a and b else None, status, detail)
+                for y, a, b, status, detail in _rows(cur)}
+
+    security_of = group_securities(rows, held)
+    items = []
+    for s in realized_sales(rows):
+        r, native, value = s.row, _f(s.realized), None
+        if s.realized is not None:
+            base = _f(s.realized * r.fx_rate) if r.fx_rate is not None and r.base_currency else None
+            value = conv.valore_riga(native, r.currency, base, r.base_currency, r.date)
+            if value is None:
+                value = conv.converti(native, r.currency, r.date)
+        items.append((security_of[node(r)].id, r.date.year, {
+            "date": r.date.isoformat(),
+            "kind": ("corporate_action" if r.kind != "trade"
+                     else "cover" if s.quantity > 0 else "sale"),
+            "quantity": abs(float(s.quantity)),
+            "price": _f(r.price),                 # in `currency`
+            "currency": r.currency,
+            "commission": _f(s.commission),       # already inside `realized`
+            "commission_currency": s.commission_currency or r.currency,
+            "realized": value,                    # in the display currency, null = not convertible
+            "realized_native": native,            # in `currency`, null = not given by IBKR
+        }))
+
+    def _sum(sales: list[dict]) -> dict[str, Any]:
+        left: dict[str, float] = {}
+        for x in sales:
+            if x["realized"] is None and x["realized_native"] is not None:
+                left[x["currency"]] = left.get(x["currency"], 0.0) + x["realized_native"]
+        known = [x["realized"] for x in sales if x["realized"] is not None]
+        return {
+            "realized": sum(known) if known or not sales else None,
+            "sales_count": len(sales),
+            "unconverted": [{"currency": c, "realized": v} for c, v in sorted(left.items())],
+            "without_pnl": sum(x["realized_native"] is None for x in sales),
+        }
+
+    today = clock.today()
+    years = []
+    for y in sorted(set(coverage) | {y for _, y, _ in items}, reverse=True):
+        days, status, detail = coverage.get(y, (None, "pending", None))
+        total = _sum([x for _, yy, x in items if yy == y])
+        if days is None and not total["sales_count"]:
+            total["realized"] = None
+        years.append({
+            "anno": y, **total,
+            "complete": status != "no_field" and year_complete(y, days, today),
+            "status": status,
+            "first_day": days[0].isoformat() if days else None,
+            "last_day": days[1].isoformat() if days else None,
+            "missing_field": detail.split(",") if status == "no_field" and detail else [],
+        })
+    complete_from = None
+    for y in years:
+        if not y["complete"] or (complete_from is not None and y["anno"] != complete_from - 1):
+            break
+        complete_from = y["anno"]
+    something_read = bool(items) or any(y["first_day"] for y in years)
+
+    chosen = [(sid, x) for sid, y, x in items if anno is None or y == anno]
+    by_id = {s.id: s for s in security_of.values()}
+    securities = []
+    for sid in dict.fromkeys(sid for sid, _ in chosen):
+        s, own = by_id[sid], [x for i, x in chosen if i == sid]
+        securities.append({
+            "id": sid, "symbol": s.symbol, "former_symbols": s.former_symbols, "isin": s.isin,
+            "closed": not s.held_as, **_sum(own), "sales": own,
+        })
+    securities.sort(key=lambda s: (s["realized"] is None, -(s["realized"] or 0.0), s["symbol"]))
+
+    # Realized, unrealized and total of each position held, over all the years.
+    held_id = {p.symbol: security_of[node(p)].id for p in held}
+    positions = []
+    for h in get_allocation(conn, ccy)["holdings"]:
+        own = _sum([x for sid, _, x in items if sid == held_id.get(h["symbol"])])
+        realized = (own["realized"] if something_read and not own["unconverted"]
+                    and not own["without_pnl"] else None)
+        # at the exchange rate of the value the page shows (0 = the value has no rate)
+        unrealized = None
+        if h["pnl"] is not None and h["market_value"] and h["value"]:
+            unrealized = h["pnl"] * h["value"] / h["market_value"]
+        elif h["market_value"] == 0:
+            unrealized = conv.converti(h["pnl"], h["currency"], held[0].date) if held else None
+        positions.append({
+            "symbol": h["symbol"], "realized": realized, "unrealized": unrealized,
+            "total": (realized + unrealized
+                      if realized is not None and unrealized is not None else None),
+        })
+
+    total = _sum([x for _, x in chosen])
+    in_view = [y for y in years if anno is None or y["anno"] == anno]
+    if not chosen and not any(y["first_day"] for y in in_view):
+        total["realized"] = None
+    return {
+        "anno": anno,
+        **total,
+        "securities": securities,
+        "per_anno": years,
+        "positions": positions,
+        "coverage": {
+            "complete": bool(years) and all(y["complete"] for y in years),
+            "complete_from": complete_from,
+            "missing": [y["anno"] for y in years if not y["complete"]],
+        },
+        **_meta_valuta(conv, max((date.fromisoformat(x["date"]) for _, x in chosen),
+                                 default=None)),
     }
