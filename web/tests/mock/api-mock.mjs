@@ -8,7 +8,7 @@
 //                      compose.demo.yml)
 //   MOCK_LANG=en|it -> APP_LANGUAGE dichiarata da /api/valute e lingua delle note (default en);
 //                      a runtime: POST /__mock {"language": "it"}
-//   POST /__mock {"realized": "gaps"|"full"} -> guadagni realizzati con anni mancanti, o completi
+//   POST /__mock {"realized": "full"|"gaps"|"refused"|"sections"|"trades"} -> guadagni realizzati completi o con dati mancanti
 // Poi:  API_INTERNAL_URL=http://127.0.0.1:8799 CHAT_INTERNAL_URL=http://127.0.0.1:8798 npm start
 
 import { createServer } from "node:http";
@@ -461,8 +461,10 @@ function costi(q) {
   };
 }
 // Guadagni realizzati: vendite inventate [data, tipo, quantita', prezzo, commissione, risultato] nella
-// valuta del titolo. GAPS (POST /__mock {"realized": "gaps"}) = due anni non ancora letti.
-let GAPS = false;
+// valuta del titolo. A runtime, POST /__mock {"realized": ...}: "gaps" = due anni non ancora letti;
+// "refused" = IBKR non fornisce due anni; "sections" = anno prima del conto, niente Corporate Actions,
+// due righe dello stesso titolo; "trades" = niente sezione Trades; "full" = tutto letto.
+let GAPS = "full";
 const VENDITE = [
   { id: "9001", symbol: "EXTK", former: [], isin: "XS0000000005", currency: "USD", righe: [[`${ANNO}-03-17`, "sale", 4, 188.4, -1, 68.6], [`${ANNO - 1}-11-06`, "sale", 2.5, 179.2, -1, 19.5]] },
   { id: "9002", symbol: "EXNW", former: ["EXOL"], isin: "XS0000000012", currency: "USD", righe: [[`${ANNO}-06-10`, "sale", 12, 41.3, -1.2, 96.4], [`${ANNO - 1}-09-18`, "sale", 90, 4.1, -1, -38.7]] },
@@ -484,22 +486,33 @@ function realized(q) {
   const vendite = (a) => tutti.flatMap((t) => t.sales).filter((x) => a == null || x.date.startsWith(String(a)));
   const letti = [ANNO, ANNO - 1].map((a) => ({
     anno: a, ...somma(vendite(a)), complete: true, status: "ok", first_day: `${a}-01-01`,
-    last_day: a === ANNO ? giorniFa(1) : `${a}-12-31`, missing_field: [],
+    last_day: a === ANNO ? giorniFa(1) : `${a}-12-31`, missing_field: [], missing_section: GAPS === "sections" ? ["corporate_actions"] : [], unavailable: false,
   }));
-  const mancanti = GAPS ? [ANNO - 2, ANNO - 3].map((a) => ({
-    anno: a, realized: null, sales_count: 0, unconverted: [], without_pnl: 0, complete: false, status: "refused", first_day: null, last_day: null, missing_field: [],
-  })) : [];
+  const vuoto = { realized: null, sales_count: 0, unconverted: [], without_pnl: 0 };
+  const senza = { ...vuoto, complete: false, first_day: null, last_day: null, missing_field: [], missing_section: [] };
+  if (GAPS === "trades") {
+    return {
+      anno, ...vuoto, securities: [], per_anno: [{ anno: ANNO, ...senza, status: "no_section", missing_section: ["trades"], unavailable: false }],
+      positions: [], coverage: { complete: false, complete_from: null, missing: [ANNO], missing_section: ["trades"] }, ...meta(ccy),
+    };
+  }
+  const mancanti = { full: [], sections: [ANNO - 2] }[GAPS] ?? [ANNO - 2, ANNO - 3];
+  const nonLetti = mancanti.map((a) => ({ anno: a, ...senza, status: GAPS === "sections" ? "before_account" : "refused", unavailable: GAPS !== "gaps" }));
   const scelti = tutti.map((t) => ({ ...t, sales: t.sales.filter((x) => anno == null || x.date.startsWith(String(anno))) })).filter((t) => t.sales.length)
     .map((t) => ({ ...t, ...somma(t.sales) })).sort((a, b) => b.realized - a.realized);
-  const manca = mancanti.some((y) => y.anno === anno);
+  const manca = mancanti.includes(anno);
   return {
-    anno, ...somma(vendite(anno)), ...(manca ? { realized: null } : {}), securities: scelti, per_anno: [...letti, ...mancanti],
+    anno, ...somma(vendite(anno)), ...(manca ? { realized: null } : {}), securities: scelti, per_anno: [...letti, ...nonLetti],
     positions: allocation(q).holdings.map((h) => {
       const r = somma(tutti.find((t) => t.symbol === h.symbol)?.sales ?? []).realized;
       const u = r2((h.pnl * h.value) / h.market_value);
-      return { symbol: h.symbol, realized: r, unrealized: u, total: r2(r + u) };
+      const altre = GAPS === "sections" && h.symbol === "EXTK" ? ["EXTK.L"] : [];
+      return { symbol: h.symbol, realized: r, unrealized: u, total: altre.length ? null : r2(r + u), shared_with: altre };
     }),
-    coverage: { complete: !GAPS, complete_from: ANNO - 1, missing: mancanti.map((y) => y.anno) },
+    coverage: {
+      complete: GAPS === "full", complete_from: ANNO - 1, missing: GAPS === "sections" ? [] : mancanti,
+      missing_section: GAPS === "sections" ? ["corporate_actions"] : [],
+    },
     ...meta(ccy),
   };
 }
@@ -619,7 +632,7 @@ createServer((req, res) => {
     req.on("end", () => {
       try {
         const { language: l, realized: g } = JSON.parse(dati);
-        if (g !== undefined) GAPS = g === "gaps";
+        if (g !== undefined) GAPS = g;
         if (l === "it" || l === "en") LINGUA = l;
       } catch {}
       rispondi([200, { language: LINGUA }]);

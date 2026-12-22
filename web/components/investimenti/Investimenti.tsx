@@ -226,8 +226,11 @@ function realizedGaps(r: Realized, ui: Ui): string[] {
   const out: string[] = [];
   const sections = [...new Set(years.flatMap((y) => y.missing_field))];
   if (sections.length) out.push(t("rg.no_field", { years: list(years.filter((y) => y.missing_field.length)), sections: sections.map((s) => FLEX_SECTIONS[s] ?? s).join(", ") }));
-  const open = years.filter((y) => !y.missing_field.length);
-  const unread = open.filter((y) => !y.first_day);
+  if (years.some((y) => y.status === "no_section")) out.push(t("rg.no_trades"));
+  const open = years.filter((y) => y.status !== "no_field" && y.status !== "no_section");
+  const refused = open.filter((y) => y.unavailable && (y.status !== "before_account" || r.anno != null));
+  if (refused.length) out.push(t("rg.unavailable_years", { years: list(refused) }));
+  const unread = open.filter((y) => !y.first_day && !y.unavailable);
   if (unread.length) out.push(t("rg.unread", { years: list(unread) }));
   for (const y of open) if (y.first_day && y.last_day) out.push(t("rg.partial", { year: String(y.anno), from: f.dateFull(y.first_day), to: f.dateFull(y.last_day) }));
   return out;
@@ -241,7 +244,10 @@ function PannelloRealizzati({ r, range, anno, realizedYear, ui }: { r: Realized 
   const notes = [t("rg.note")];
   if (r.unconverted.length) notes.push(t("rg.note_unconverted", { amounts: r.unconverted.map((u) => `${u.currency} ${f.num(u.realized)}`).join(", ") }));
   if (r.without_pnl) notes.push(ui.tn("rg.note_without", r.without_pnl));
-  if (r.coverage.complete_from != null && !r.coverage.complete) notes.push(t("rg.complete_from", { year: String(r.coverage.complete_from) }));
+  const before = r.per_anno.filter((y) => y.status === "before_account");
+  if (before.length && r.anno == null) notes.push(t("rg.unavailable_years", { years: before.map((y) => y.anno).join(", ") }));
+  if (r.coverage.missing_section.includes("corporate_actions")) notes.push(t("rg.no_actions"));
+  if (r.coverage.complete_from != null && r.coverage.missing.length > 0) notes.push(t("rg.complete_from", { year: String(r.coverage.complete_from) }));
   return (
     <Pannello
       titolo={t("rg.title")}

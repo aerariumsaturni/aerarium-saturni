@@ -149,7 +149,7 @@ def test_first_days_of_january_complete_last_year_once(conn):
 
 @pytest.mark.parametrize("answer", [
     REFUSED,
-    export("20250101", "20251231", trades_section=False),
+    export("20250101", "20251231", trades_section=False),    # tonight's export had the section
     export("20260101", "20260619"),                          # other days than the ones asked for
     "<FlexQueryResponse><FlexStatements count='0'/></FlexQueryResponse>",
     "not xml",
@@ -159,7 +159,8 @@ def test_a_year_not_received_stays_missing_and_is_asked_again_another_day(conn, 
     caplog.set_level(logging.INFO)
     assert len(nightly(conn, YTD, FakeIbkr({2025: answer})).periods) == 1
     status, first, last = years(conn)[2025]
-    assert status in ("refused", "empty") and first is None and last is None
+    # money on 2 January only suggests that 2025 existed: a refusal says it did not
+    assert status in ("refused", "before_account") and first is None and last is None
     assert "SECRETTOKEN" not in caplog.text
     assert nightly(conn, YTD, FakeIbkr({2025: Y2025})).periods == []            # same day
     assert len(nightly(conn, YTD, FakeIbkr({2025: Y2025}), "2026-06-21").periods) == 1
@@ -209,6 +210,113 @@ def test_the_base_of_the_first_write_stays(conn):
                          nav=[("20260102", 100)], base="CHF"))
     assert conn.execute("SELECT realized, fx_rate, base_currency FROM realized_pnl").fetchone() == (
         21, 0.9, "EUR")
+
+
+def _tries(conn, answer, days, xml=YTD):
+    """How many times 2025 is asked for on these days."""
+    return [len(nightly(conn, xml, FakeIbkr({2025: answer}), day).periods) for day in days]
+
+
+@pytest.mark.parametrize("answer", [REFUSED, export("20250101", "20251231", trades_section=False)])
+def test_after_three_refusals_a_year_is_asked_for_once_a_month(conn, answer):
+    days = ["2026-06-20", "2026-06-21", "2026-06-22", "2026-06-23", "2026-07-21", "2026-07-22",
+            "2026-07-23"]
+    assert _tries(conn, answer, days) == [1, 1, 1, 0, 0, 1, 0]
+
+
+def test_an_ibkr_or_network_fault_is_no_refusal(conn):
+    days = [f"2026-06-{d}" for d in range(20, 26)]
+    assert _tries(conn, OSError("down"), days) == [1] * 6
+    assert _tries(conn, REFUSED.replace("1003", "1018"), ["2026-06-26"]) == [1]
+    assert conn.execute("SELECT refusals FROM realized_coverage WHERE year = 2025").fetchone() == (0,)
+
+
+def test_a_late_last_statement_of_december_is_asked_for_every_day(conn):
+    nightly(conn, YTD, FakeIbkr({2025: Y2025}))
+    january = export("20270101", "20270104")
+    asked = [("20260101", "20261231")]
+    for day in range(5, 11):
+        assert nightly(conn, january, FakeIbkr({}), f"2027-01-{day:02}").periods == asked
+
+
+def test_a_refused_year_with_known_activity_is_not_before_the_account(conn):
+    conn.execute("INSERT INTO net_worth_snapshots (snapshot_date, net_worth) VALUES ('2025-05-05', 5)")
+    nightly(conn, YTD)
+    assert years(conn)[2025][0] == "refused"
+
+
+def test_older_activity_found_later_takes_back_that_the_year_was_before_the_account(conn):
+    nightly(conn, YTD)
+    assert years(conn)[2025][0] == "before_account"
+    conn.execute("INSERT INTO net_worth_snapshots (snapshot_date, net_worth) VALUES ('2025-05-05', 5)")
+    nightly(conn, YTD)
+    assert years(conn)[2025][0] == "refused"
+
+
+def _leap(first_half, second_half):
+    """2024 with one answer for each half; `REFUSED` as in the real service at the request."""
+    def send(url, params):
+        half = first_half if (params.get("fd") or params["q"]) < "20240701" else second_half
+        if "fd" not in params:
+            return half
+        if half == REFUSED or params["fd"][:4] != "2024":
+            return REFUSED
+        return ("<FlexStatementResponse><Status>Success</Status><ReferenceCode>" + params["fd"]
+                + "</ReferenceCode><Url>https://flex.test/get</Url></FlexStatementResponse>")
+    return send
+
+
+def _read_2024(conn, first_half, second_half, known):
+    conn.execute("INSERT INTO net_worth_snapshots (snapshot_date, net_worth) VALUES (?, 5)", (known,))
+    for year in (2025, 2026):
+        conn.execute("INSERT INTO realized_coverage (year, status, first_day, last_day) "
+                     "VALUES (?, 'ok', ?, ?)", (year, f"{year}-01-01", f"{year}-12-31"))
+    complete_years(conn, CONFIG, dialect=DIALECT_SQLITE, transport=_leap(first_half, second_half),
+                   sleep=lambda s: None, today=d("2026-06-20"))
+    return years(conn)[2024]
+
+
+H1 = export("20240101", "20240630", trade("61", "20240310", "ACME", -1, "1"), nav=[("20240301", 5)])
+H2 = export("20240701", "20241231", trade("62", "20240910", "ACME", -1, "2"), nav=[("20240901", 5)])
+
+
+def test_a_leap_year_of_an_account_opened_in_its_second_half_is_complete(conn):
+    assert _read_2024(conn, REFUSED, H2, "2024-09-01") == ("ok", "2024-01-01", "2024-12-31")
+
+
+@pytest.mark.parametrize("answers, tx, days", [
+    ((REFUSED, H2), "62", ("refused", "2024-07-01", "2024-12-31")),
+    ((H1, REFUSED), "61", ("refused", "2024-01-01", "2024-06-30")),
+])
+def test_each_half_of_a_leap_year_is_kept_when_the_other_is_refused(conn, answers, tx, days):
+    assert _read_2024(conn, *answers, "2024-03-01") == days
+    assert conn.execute("SELECT transaction_id FROM realized_pnl").fetchall() == [(tx,)]
+
+
+# --- sections the query does not have ---------------------------------------------------------
+
+def test_without_the_trades_section_older_years_are_not_asked_for(conn):
+    xml = export("20260101", "20260619", nav=[("20260102", 100)], trades_section=False)
+    assert nightly(conn, xml, FakeIbkr({2025: Y2025})).periods == []
+    assert conn.execute("SELECT status, detail FROM realized_coverage WHERE year = 2026"
+                        ).fetchone() == ("no_section", "trades")
+
+
+def test_without_the_corporate_actions_section_the_year_says_so_and_is_read_again_once(conn):
+    sale = trade("1", "20260310", "ACME", -5, "20")
+    old = Y2025.replace("<CorporateActions></CorporateActions>", "")
+    without = export("20260101", "20260619", sale, nav=[("20260102", 100)], actions_section=False)
+    detail = "SELECT year, status, detail FROM realized_coverage ORDER BY year"
+    assert len(nightly(conn, without, FakeIbkr({2025: old})).periods) == 1
+    assert conn.execute(detail).fetchall() == [(2025, "ok", "corporate_actions"),
+                                               (2026, "ok", "corporate_actions")]
+    assert nightly(conn, without, FakeIbkr({2025: old}), "2026-06-21").periods == []
+    # the section is added, a refusal does not forget that the year has to be read again: last year is read again, and an answer without it now means "none"
+    nightly(conn, YTD, FakeIbkr({}), "2026-06-21")
+    assert conn.execute(detail).fetchall() == [(2025, "ok", "corporate_actions"), (2026, "ok", None)]
+    assert len(nightly(conn, YTD, FakeIbkr({2025: old}), "2026-06-22").periods) == 1
+    assert conn.execute(detail).fetchall() == [(2025, "ok", None), (2026, "ok", None)]
+    assert nightly(conn, YTD, FakeIbkr({2025: old}), "2026-06-23").periods == []
 
 
 # --- the nightly run --------------------------------------------------------------------------

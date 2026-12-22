@@ -1,9 +1,11 @@
 """Realized gains, the pure part: which years are complete, which rows are one sale and which
-securities are one security. Shared by the IBKR import and the API; no database, no network.
+securities are one security. Shared by the IBKR import and the API. No network, and one question
+to the database: whether anything is still held.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -12,6 +14,8 @@ from typing import Any, Optional
 
 Days = tuple[date, date]
 _DAY = timedelta(days=1)
+# After this many refusals in a row, IBKR probably does not have the year.
+REFUSALS_BEFORE_MONTHLY = 3
 
 
 # --- the years ------------------------------------------------------------------------------
@@ -51,7 +55,13 @@ def first_year(first_activity: date) -> int:
     """The year the account began, for what is known. An account that already has money on the
     first working days of a year began before it."""
     y = first_activity.year
-    return y - 1 if first_activity <= _next_weekday(date(y, 1, 2)) else y
+    return y - 1 if began_before(first_activity, date(y, 1, 1)) else y
+
+
+def began_before(first_activity: date, day: date) -> bool:
+    """Whether an account with money or a trade on `first_activity` was there before `day`:
+    already at work on the first working days."""
+    return first_activity <= _next_weekday(day + _DAY)
 
 
 # --- one sale -------------------------------------------------------------------------------
@@ -206,6 +216,26 @@ def group_securities(rows: list[Row], positions: list[Position]) -> dict[tuple[s
         securities[root] = Security(latest[4] or isin or latest[2], latest[2], former, isin,
                                     held.get(root, []))
     return {n: securities[find(n)] for n in list(parent) if find(n) in securities}
+
+
+def nothing_held(conn: Any, as_of: Optional[date], asset_classes: Iterable[Optional[str]]) -> bool:
+    """Whether the account holds nothing any more, although the latest positions (of `as_of`, of
+    these classes) list something: an account without positions writes no new rows. The account
+    value says it, when it is newer and has nothing in stocks (and ETFs); for other classes only
+    when it is all cash. A value with no such detail, or an export without the positions section
+    while something is held, proves nothing."""
+    cur = conn.cursor()
+    cur.execute("SELECT snapshot_date, net_worth, breakdown_json FROM net_worth_snapshots "
+                "ORDER BY snapshot_date DESC LIMIT 1")
+    row = cur.fetchone()
+    if as_of is None or row is None or row[2] is None:
+        return False
+    parts = row[2] if isinstance(row[2], dict) else json.loads(row[2])
+    cash, stock = parts.get("cash"), parts.get("stock")
+    if date.fromisoformat(str(row[0])) <= as_of or stock is None or stock != 0:
+        return False
+    return (all(c == "STK" for c in asset_classes)
+            or (cash is not None and abs(float(row[1]) - cash) < 0.01))
 
 
 def decimal(value: Any) -> Optional[Decimal]:

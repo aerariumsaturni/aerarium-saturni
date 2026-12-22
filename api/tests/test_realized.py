@@ -44,9 +44,9 @@ def conn(monkeypatch):
 
 
 def sync(conn, trades="", actions="", positions="", *, base="EUR", older=None, first="20260101",
-         nav=(("20260102", 0), ("20260202", 100))):
+         nav=(("20260102", 0), ("20260202", 100)), **sections):
     """One nightly run. By default the account began in February 2026."""
-    xml = export(first, "20260619", trades, actions, positions, nav=nav, base=base)
+    xml = export(first, "20260619", trades, actions, positions, nav=nav, base=base, **sections)
     write_normalized(conn, normalize(xml), dialect=DIALECT_SQLITE)
     update_realized(conn, xml, CONFIG, dialect=DIALECT_SQLITE, transport=FakeIbkr(older or {}),
                     sleep=lambda s: None, today=TODAY)
@@ -189,15 +189,18 @@ def test_the_year_of_a_sale_is_its_trade_date(conn):
     assert [(y["anno"], y["realized"], y["complete"]) for y in r["per_anno"]] == [
         (2026, 20, True), (2025, -7, True)]
     assert get_realized(conn)["realized"] == 13
-    assert r["coverage"] == {"complete": True, "complete_from": 2025, "missing": []}
+    assert r["coverage"] == {
+        "complete": True, "complete_from": 2025, "missing": [], "missing_section": []}
 
 
 def test_a_refused_year_has_no_total_instead_of_zero(conn):
+    conn.execute("INSERT INTO net_worth_snapshots (snapshot_date, net_worth) VALUES ('2025-05-05', 5)")
     sync(conn, trade("1", "20260310", "ACME", -5, "20", fx="1", ccy="EUR"), nav=OLD,
          older={2025: REFUSED})
     r = get_realized(conn, 2025)
     assert r["realized"] is None and r["securities"] == []
-    assert r["coverage"] == {"complete": False, "complete_from": 2026, "missing": [2025]}
+    assert r["coverage"] == {
+        "complete": False, "complete_from": 2026, "missing": [2025], "missing_section": []}
     assert (r["per_anno"][1]["realized"], r["per_anno"][1]["status"]) == (None, "refused")
 
 
@@ -232,7 +235,96 @@ def test_realized_unrealized_and_total_of_a_position_cover_every_year(conn):
     assert p["ACME"]["realized"] == pytest.approx(100 * 0.9 - 7)
     assert p["ACME"]["unrealized"] == pytest.approx(20 * 0.8)
     assert p["ACME"]["total"] == pytest.approx(100 * 0.9 - 7 + 20 * 0.8)
-    assert p["NEW"] == {"symbol": "NEW", "realized": 0, "unrealized": 2, "total": 2}
+    assert p["NEW"] == {"symbol": "NEW", "realized": 0, "unrealized": 2, "total": 2,
+                        "shared_with": []}
+
+
+SOLD = trade("1", "20260612", "ACME", -10, "20", fx="1", ccy="EUR")
+
+
+def _hold_until_the_12th(conn, **kw):
+    conn.execute("DELETE FROM positions")
+    write_normalized(conn, normalize(export("20260601", "20260611", positions=position(
+        "20260611", "ACME", fx="1", ccy="EUR"), nav=[("20260611", 120)])), dialect=DIALECT_SQLITE)
+    if kw:
+        conn.execute("UPDATE positions SET asset_class = ?", (kw["asset_class"],))
+
+
+def test_selling_the_last_holding_closes_it(conn):
+    _hold_until_the_12th(conn)
+    sync(conn, SOLD, nav=(("20260619", 0),), cash=140)       # money, no holdings, no positions rows
+    r = get_realized(conn)
+    assert only(r)["closed"] is True and r["positions"] == []
+
+
+def test_a_query_without_the_positions_section_closes_nothing(conn):
+    _hold_until_the_12th(conn)
+    sync(conn, SOLD, nav=(("20260619", 120),), cash=20)      # the account still holds something
+    r = get_realized(conn)
+    assert only(r)["closed"] is False and len(r["positions"]) == 1
+
+
+@pytest.mark.parametrize("total, closed", [(140, True), (500, False)])
+def test_what_is_not_a_stock_is_gone_only_when_all_the_value_is_cash(conn, total, closed):
+    _hold_until_the_12th(conn, asset_class="BOND")
+    sync(conn, SOLD, nav=(("20260619", 0),), cash=140)
+    conn.execute("UPDATE net_worth_snapshots SET net_worth = ? WHERE snapshot_date = '2026-06-19'",
+                 (total,))
+    assert only(get_realized(conn))["closed"] is closed
+
+
+def _two_lines(conn, sold_as):
+    sync(conn, "".join(trade(str(i), "20260310", "X", -1, p, fx="1", ccy="EUR", conid=c)
+                       for i, (c, p) in enumerate(sold_as, 1)),
+         positions=position("20260619", "ACMA", conid="1", fx="1", ccy="EUR")
+         + position("20260619", "ACMB", conid="2", fx="1", ccy="EUR"))
+    r = get_realized(conn)
+    assert only(r)["sales_count"] == len(sold_as)
+    return {p["symbol"]: (p["realized"], p["total"], p["shared_with"]) for p in r["positions"]}
+
+
+def test_two_lines_of_one_security_have_each_its_own_sales(conn):
+    assert _two_lines(conn, [("1", "30"), ("2", "5")]) == {
+        "ACMA": (30, 50, []), "ACMB": (5, 25, [])}
+
+
+def test_sales_that_belong_to_neither_line_are_shown_for_the_whole_security(conn):
+    assert _two_lines(conn, [("1", "30"), ("7", "5")]) == {
+        "ACMA": (35, None, ["ACMB"]), "ACMB": (35, None, ["ACMA"])}
+
+
+# --- what IBKR or the query do not give -----------------------------------------------------------
+
+def test_a_guessed_year_ibkr_refuses_does_not_make_the_rest_incomplete(conn):
+    sync(conn, SOLD, nav=OLD, older={2025: REFUSED})
+    r = get_realized(conn)
+    assert r["coverage"] == {"complete": True, "complete_from": 2026, "missing": [],
+                             "missing_section": []}
+    y = r["per_anno"][1]
+    assert (y["anno"], y["realized"], y["status"], y["unavailable"]) == (
+        2025, None, "before_account", True)
+
+
+def test_a_year_refused_three_times_is_unavailable_and_still_missing(conn):
+    conn.execute("INSERT INTO realized_coverage (year, status, refusals) VALUES (2024, 'refused', 3)")
+    conn.execute("INSERT INTO realized_coverage (year, status, refusals) VALUES (2025, 'refused', 2)")
+    r = get_realized(conn)
+    assert [y["unavailable"] for y in r["per_anno"]] == [False, True]
+    assert r["coverage"]["missing"] == [2025, 2024]
+
+
+def test_a_missing_corporate_actions_section_is_said_without_missing_years(conn):
+    sync(conn, SOLD, actions_section=False)
+    assert get_realized(conn)["coverage"] == {
+        "complete": False, "complete_from": 2026, "missing": [],
+        "missing_section": ["corporate_actions"]}
+
+
+def test_a_missing_trades_section_is_named(conn):
+    sync(conn, trades_section=False)
+    r = get_realized(conn)
+    assert r["realized"] is None and r["per_anno"][0]["missing_section"] == ["trades"]
+    assert r["coverage"]["missing"] == [2026]
 
 
 # --- nothing else moves -----------------------------------------------------------------------------------

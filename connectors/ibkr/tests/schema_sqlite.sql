@@ -174,9 +174,11 @@ CREATE TABLE realized_coverage (
     first_day       TEXT,
     last_day        TEXT,
     status          TEXT NOT NULL
-                    CHECK (status IN ('pending', 'ok', 'no_field', 'refused', 'empty')),
+                    CHECK (status IN ('pending', 'ok', 'no_field', 'no_section', 'refused',
+                                      'before_account')),
     detail          TEXT,
     first_activity  TEXT,
     asked_on        TEXT,
+    refusals        INTEGER NOT NULL DEFAULT 0,
     updated_at      TEXT DEFAULT CURRENT_TIMESTAMP
 );

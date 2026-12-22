@@ -79,7 +79,10 @@ function Proprieta({ r, valuta, realized, ui }: { r: RigaPosizione; valuta: stri
           </Fragment>
         ))}
       </dl>
-      {g && cov && !cov.complete && (
+      {g && g.shared_with.length > 0 && (
+        <p className="border-b border-rowline px-3.5 py-1.5 text-[12px] text-text2">{t("pos.realized_shared", { names: g.shared_with.join(", ") })}</p>
+      )}
+      {g && cov && cov.missing.length > 0 && (
         <p className="px-3.5 py-1.5 text-[12px] text-attn-text">
           {cov.complete_from == null ? t("pos.realized_incomplete") : t("pos.realized_from", { year: String(cov.complete_from) })}
         </p>

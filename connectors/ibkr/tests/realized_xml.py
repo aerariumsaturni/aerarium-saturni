@@ -44,15 +44,15 @@ def position(day, symbol, quantity=10, *, conid="100", isin="US0000000001", ccy=
 
 
 def export(first, last, trades="", actions="", positions="", *, nav=(), base="EUR",
-           trades_section=True) -> str:
+           trades_section=True, actions_section=True, cash=0) -> str:
     navs = "".join(f'<EquitySummaryByReportDateInBase accountId="U0000001" currency="{base}" '
-                   f'reportDate="{d}" cash="0" stock="{t}" total="{t}"/>' for d, t in nav or [(last, 100)])
+                   f'reportDate="{d}" cash="{cash}" stock="{t}" total="{t + cash}"/>' for d, t in nav or [(last, 100)])
     section = f"<Trades>{trades}</Trades>" if trades_section else ""
     return (f'<FlexQueryResponse queryName="example" type="AF"><FlexStatements count="1">'
             f'<FlexStatement accountId="U0000001" fromDate="{first}" toDate="{last}">'
             f"<EquitySummaryInBase>{navs}</EquitySummaryInBase>"
             f"<OpenPositions>{positions}</OpenPositions>{section}"
-            f"<CorporateActions>{actions}</CorporateActions>"
+            + (f"<CorporateActions>{actions}</CorporateActions>" if actions_section else "") +
             f"</FlexStatement></FlexStatements></FlexQueryResponse>")
 
 

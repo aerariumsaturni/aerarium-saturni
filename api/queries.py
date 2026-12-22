@@ -32,11 +32,13 @@ from analytics.contributions import median_monthly_deposits
 from analytics.fire import fi_scenarios, fire_number, fire_progress
 from analytics.montecarlo import daily_returns_from_index, run_montecarlo
 from analytics.realized import (
+    REFUSALS_BEFORE_MONTHLY,
     Position,
     Row,
     decimal,
     group_securities,
     node,
+    nothing_held,
     year_complete,
 )
 from analytics.realized import sales as realized_sales
@@ -1954,13 +1956,16 @@ def get_realized(conn: Any, anno: int | None = None, ccy: str = EUR) -> dict[str
         v = dict(zip(_REALIZED_COLS, r))
         v["date"] = _to_date(v["date"])
         rows.append(Row(**v | {c: decimal(v[c]) for c in _REALIZED_NUMBERS}))
-    cur.execute("SELECT symbol, conid, isin, quantity, as_of_date FROM positions "
+    cur.execute("SELECT symbol, conid, isin, quantity, as_of_date, asset_class FROM positions "
                 "WHERE as_of_date = (SELECT MAX(as_of_date) FROM positions)")
-    held = [Position(symbol, conid, isin, _to_date(d))
-            for symbol, conid, isin, quantity, d in _rows(cur) if _f(quantity)]
-    cur.execute("SELECT year, first_day, last_day, status, detail FROM realized_coverage")
-    coverage = {int(y): ((_to_date(a), _to_date(b)) if a and b else None, status, detail)
-                for y, a, b, status, detail in _rows(cur)}
+    snapshot = [r for r in _rows(cur) if _f(r[3])]
+    held = [Position(symbol, conid, isin, _to_date(d)) for symbol, conid, isin, _, d, _ in snapshot]
+    if held and nothing_held(conn, held[0].date, [r[5] for r in snapshot]):
+        held = []
+    cur.execute("SELECT year, first_day, last_day, status, detail, refusals "
+                "FROM realized_coverage")
+    coverage = {int(y): ((_to_date(a), _to_date(b)) if a and b else None, status, detail, n)
+                for y, a, b, status, detail, n in _rows(cur)}
 
     security_of = group_securities(rows, held)
     items = []
@@ -1971,7 +1976,7 @@ def get_realized(conn: Any, anno: int | None = None, ccy: str = EUR) -> dict[str
             value = conv.valore_riga(native, r.currency, base, r.base_currency, r.date)
             if value is None:
                 value = conv.converti(native, r.currency, r.date)
-        items.append((security_of[node(r)].id, r.date.year, {
+        items.append((r, security_of[node(r)].id, r.date.year, {
             "date": r.date.isoformat(),
             "kind": ("corporate_action" if r.kind != "trade"
                      else "cover" if s.quantity > 0 else "sale"),
@@ -1999,18 +2004,22 @@ def get_realized(conn: Any, anno: int | None = None, ccy: str = EUR) -> dict[str
 
     today = clock.today()
     years = []
-    for y in sorted(set(coverage) | {y for _, y, _ in items}, reverse=True):
-        days, status, detail = coverage.get(y, (None, "pending", None))
-        total = _sum([x for _, yy, x in items if yy == y])
+    for y in sorted(set(coverage) | {y for _, _, y, _ in items}, reverse=True):
+        days, status, detail, refusals = coverage.get(y, (None, "pending", None, 0))
+        total = _sum([x for _, _, yy, x in items if yy == y])
+        sections = detail.split(",") if detail else []
         if days is None and not total["sales_count"]:
             total["realized"] = None
         years.append({
             "anno": y, **total,
-            "complete": status != "no_field" and year_complete(y, days, today),
+            "complete": status not in ("no_field", "no_section") and year_complete(y, days, today),
             "status": status,
             "first_day": days[0].isoformat() if days else None,
             "last_day": days[1].isoformat() if days else None,
-            "missing_field": detail.split(",") if status == "no_field" and detail else [],
+            "missing_field": sections if status == "no_field" else [],
+            "missing_section": sections if status in ("ok", "no_section") else [],
+            # IBKR does not give this year: it may be before the account, or too old
+            "unavailable": days is None and (status == "before_account" or refusals >= REFUSALS_BEFORE_MONTHLY),
         })
     complete_from = None
     for y in years:
@@ -2019,7 +2028,7 @@ def get_realized(conn: Any, anno: int | None = None, ccy: str = EUR) -> dict[str
         complete_from = y["anno"]
     something_read = bool(items) or any(y["first_day"] for y in years)
 
-    chosen = [(sid, x) for sid, y, x in items if anno is None or y == anno]
+    chosen = [(sid, x) for _, sid, y, x in items if anno is None or y == anno]
     by_id = {s.id: s for s in security_of.values()}
     securities = []
     for sid in dict.fromkeys(sid for sid, _ in chosen):
@@ -2031,10 +2040,18 @@ def get_realized(conn: Any, anno: int | None = None, ccy: str = EUR) -> dict[str
     securities.sort(key=lambda s: (s["realized"] is None, -(s["realized"] or 0.0), s["symbol"]))
 
     # Realized, unrealized and total of each position held, over all the years.
-    held_id = {p.symbol: security_of[node(p)].id for p in held}
+    held_by = {p.symbol: p for p in held}
     positions = []
-    for h in get_allocation(conn, ccy)["holdings"]:
-        own = _sum([x for sid, _, x in items if sid == held_id.get(h["symbol"])])
+    for h in get_allocation(conn, ccy)["holdings"] if held else []:
+        line = held_by.get(h["symbol"])
+        sid = security_of[node(line)].id if line else None
+        sold = [(r, x) for r, i, _, x in items if i == sid]
+        # One security held on two exchanges: each line has its own sales, when they say which.
+        others = [p for p in held if p is not line and security_of[node(p)].id == sid]
+        if others and line.conid and {r.conid for r, _ in sold} <= {
+                p.conid for p in (line, *others)}:
+            sold, others = [(r, x) for r, x in sold if r.conid == line.conid], []
+        own = _sum([x for _, x in sold])
         realized = (own["realized"] if something_read and not own["unconverted"]
                     and not own["without_pnl"] else None)
         # at the exchange rate of the value the page shows (0 = the value has no rate)
@@ -2046,9 +2063,14 @@ def get_realized(conn: Any, anno: int | None = None, ccy: str = EUR) -> dict[str
         positions.append({
             "symbol": h["symbol"], "realized": realized, "unrealized": unrealized,
             "total": (realized + unrealized
-                      if realized is not None and unrealized is not None else None),
+                      if realized is not None and unrealized is not None and not others else None),
+            # the other lines `realized` covers too: then there is no total of this line alone
+            "shared_with": [p.symbol for p in others],
         })
 
+    # The year before the first activity is a guess: refused, it leaves nothing incomplete.
+    missing = [y["anno"] for y in years if not y["complete"] and y["status"] != "before_account"]
+    sections = sorted({s for y in years for s in y["missing_section"]})
     total = _sum([x for _, x in chosen])
     in_view = [y for y in years if anno is None or y["anno"] == anno]
     if not chosen and not any(y["first_day"] for y in in_view):
@@ -2060,9 +2082,10 @@ def get_realized(conn: Any, anno: int | None = None, ccy: str = EUR) -> dict[str
         "per_anno": years,
         "positions": positions,
         "coverage": {
-            "complete": bool(years) and all(y["complete"] for y in years),
+            "complete": bool(years) and not missing and not sections,
             "complete_from": complete_from,
-            "missing": [y["anno"] for y in years if not y["complete"]],
+            "missing": missing,
+            "missing_section": sections,
         },
         **_meta_valuta(conv, max((date.fromisoformat(x["date"]) for _, x in chosen),
                                  default=None)),

@@ -35,3 +35,9 @@ test("closed, the missing field and the commission are said in words, in both la
     assert.match(t("rg.no_field", { years: "2026", sections: "Trades" }), /2026.*"Realized P\/L".*Trades/);
   }
 });
+
+test("a missing Corporate Actions section is a note; only years without sales data warn on a position", () => {
+  assert.match(page, /missing_section\.includes\("corporate_actions"\)\) notes\.push/);
+  assert.match(positions, /cov\.missing\.length > 0 && \(/);
+  assert.doesNotMatch(positions, /cov\.complete\b/);
+});

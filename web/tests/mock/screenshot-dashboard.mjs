@@ -35,8 +35,12 @@ const STATI = [
   { nome: "realized-year", path: `/investimenti?anno=${new Date().getFullYear()}&realized=${new Date().getFullYear() - 1}`, azione: REALIZED(0) },
   { nome: "realized-open", path: "/investimenti", azione: REALIZED(2) },
   { nome: "realized-closed", path: "/investimenti", azione: REALIZED(0) },
-  { nome: "realized-gaps", path: "/investimenti", gaps: true, azione: REALIZED(1) + `; document.querySelectorAll("details summary").forEach((s) => s.click())` },
-  { nome: "position-realized", path: "/investimenti", gaps: true, azione: `[...document.querySelectorAll("tbody tr button")].find((b) => b.textContent.includes("EXTK")).click(); [...document.querySelectorAll("h2")][3].scrollIntoView()` },
+  { nome: "realized-gaps", path: "/investimenti", realized: "gaps", azione: REALIZED(1) + `; document.querySelectorAll("details summary").forEach((s) => s.click())` },
+  { nome: "realized-refused", path: "/investimenti", realized: "refused", azione: REALIZED(1) },
+  { nome: "realized-sections", path: "/investimenti", realized: "sections", azione: REALIZED(1) + `; document.querySelectorAll("details summary").forEach((s) => s.click())` },
+  { nome: "realized-no-trades", path: "/investimenti", realized: "trades", azione: `[...document.querySelectorAll("h2")].find((h) => /realized|realizzati/i.test(h.textContent)).scrollIntoView()` },
+  { nome: "position-shared", path: "/investimenti", realized: "sections", azione: `[...document.querySelectorAll("tbody tr button")].find((b) => b.textContent.includes("EXTK")).click(); [...document.querySelectorAll("h2")][3].scrollIntoView()` },
+  { nome: "position-realized", path: "/investimenti", realized: "gaps", azione: `[...document.querySelectorAll("tbody tr button")].find((b) => b.textContent.includes("EXTK")).click(); [...document.querySelectorAll("h2")][3].scrollIntoView()` },
   { nome: "plan", path: "/piano" },
   { nome: "plan-notes", path: "/piano", azione: `document.querySelectorAll("details summary").forEach((s) => s.click())` },
   { nome: "ask", path: "/chat", layouts: ["mob"] },
@@ -80,7 +84,7 @@ try {
     for (const st of STATI) {
       for (const [lay, w, h, mobile] of LAYOUTS) {
         if (st.layouts && !st.layouts.includes(lay)) continue;
-        await fetch(`${api}/__mock`, { method: "POST", body: JSON.stringify({ realized: st.gaps ? "gaps" : "full" }) });
+        await fetch(`${api}/__mock`, { method: "POST", body: JSON.stringify({ realized: st.realized ?? "full" }) });
         for (const tema of ["light", "dark"]) {
           await apri(c, `${web}${st.path}`, { w, h, mobile, tema });
           if (st.azione) {

@@ -439,21 +439,25 @@ export interface RealizedSecurity extends RealizedSum {
 export interface RealizedYear extends RealizedSum {
   anno: number;
   complete: boolean;
-  status: "pending" | "ok" | "no_field" | "refused" | "empty";
+  status: "pending" | "ok" | "no_field" | "no_section" | "refused" | "before_account";
   first_day: string | null; // days read from IBKR; null = none
   last_day: string | null;
   missing_field: string[]; // sections of the Flex query without the field
+  missing_section: string[]; // sections the export does not have
+  unavailable: boolean; // IBKR does not give it: before the account, or too old
 }
 export interface RealizedPosition {
   symbol: string;
   realized: number | null; // every year, whatever `anno`
   unrealized: number | null;
   total: number | null;
+  shared_with: string[]; // other lines of the same security that `realized` covers too: no total then
 }
 export interface RealizedCoverage {
   complete: boolean;
   complete_from: number | null;
-  missing: number[];
+  missing: number[]; // years with sales not read
+  missing_section: string[];
 }
 export interface Realized extends ValutaMeta, RealizedSum {
   anno: number | null;

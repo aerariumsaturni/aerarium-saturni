@@ -12,6 +12,7 @@ does not give is stored as missing, a year it does not send stays listed as miss
 from __future__ import annotations
 
 import logging
+import re
 import time
 import xml.etree.ElementTree as ET
 from calendar import isleap
@@ -19,12 +20,29 @@ from dataclasses import dataclass, field, fields
 from datetime import date, timedelta
 from typing import Any, Callable, Optional
 
-from analytics.realized import Days, Row, first_year, join_days, swap_of, year_complete
+from analytics.realized import (
+    REFUSALS_BEFORE_MONTHLY,
+    Days,
+    Row,
+    began_before,
+    first_year,
+    join_days,
+    swap_of,
+    year_complete,
+)
 from core import clock
 
 from .config import IbkrConfig
 from .db import DIALECT_POSTGRES, _ensure_account, _placeholder
-from .fetch import FlexError, FlexNonTransientError, Transport, _default_transport, fetch
+from .fetch import (
+    THROTTLE_CODE,
+    TRANSIENT_RETRY_CODES,
+    FlexError,
+    FlexNonTransientError,
+    Transport,
+    _default_transport,
+    fetch,
+)
 from .normalize import (
     _declared_base_currency,
     _extract_isin,
@@ -39,11 +57,13 @@ logger = logging.getLogger("connectors.ibkr.realized")
 
 FIELD = "fifoPnlRealized"
 TRADES, ACTIONS = "trades", "corporate_actions"   # the sections named in `detail`
+QUERY_PROBLEMS = ("no_field", "no_section")       # for the owner to put right in the Flex query
 
 # IBKR accepts 1 request a second and 10 a minute per token. A year takes two or more.
 REQUEST_SPACING_S = 10.0
 MAX_YEARS_PER_RUN = 3
 MAX_ATTEMPTS = 4
+MONTH = timedelta(days=30)
 
 
 @dataclass
@@ -60,6 +80,7 @@ class Export:
     rows: list[RealizedRow] = field(default_factory=list)
     days: Optional[Days] = None               # the period the statement declares
     has_trades_section: bool = False
+    has_actions_section: bool = False
     no_field: set[str] = field(default_factory=set)   # sections without a usable value
     first_activity: Optional[date] = None
 
@@ -157,6 +178,7 @@ def parse_export(xml: str | bytes) -> Export:
         if first and last:
             out.days = join_days(out.days, (first, last))
         out.has_trades_section |= st.find(".//Trades") is not None
+        out.has_actions_section |= st.find(".//CorporateActions") is not None
         _trades(st, account, base, out)
         _actions(st, account, base, out)
         activity = [_to_date(e.get("reportDate"))
@@ -202,6 +224,7 @@ class Coverage:
     detail: Optional[str] = None
     first_activity: Optional[date] = None
     asked_on: Optional[date] = None
+    refusals: int = 0
 
 
 def _day(value: Any) -> Optional[date]:
@@ -209,29 +232,32 @@ def _day(value: Any) -> Optional[date]:
 
 
 def _coverage(cur) -> dict[int, Coverage]:
-    cur.execute("SELECT year, status, first_day, last_day, detail, first_activity, asked_on "
-                "FROM realized_coverage")
+    cur.execute("SELECT year, status, first_day, last_day, detail, first_activity, asked_on, "
+                "refusals FROM realized_coverage")
     return {int(y): Coverage(status, (_day(a), _day(b)) if a and b else None, detail, _day(act),
-                             _day(asked))
-            for y, status, a, b, detail, act, asked in cur.fetchall()}
+                             _day(asked), refusals)
+            for y, status, a, b, detail, act, asked, refusals in cur.fetchall()}
 
 
 def _save(cur, dialect: str, year: int, c: Coverage) -> None:
     ph = _placeholder(dialect)
-    cols = ("first_day", "last_day", "status", "detail", "first_activity", "asked_on")
+    cols = ("first_day", "last_day", "status", "detail", "first_activity", "asked_on", "refusals")
     first, last = c.days or (None, None)
     cur.execute(
         f"INSERT INTO realized_coverage (year, {', '.join(cols)}) "
-        f"VALUES ({', '.join([ph] * 7)}) ON CONFLICT (year) DO UPDATE SET "
+        f"VALUES ({', '.join([ph] * 8)}) ON CONFLICT (year) DO UPDATE SET "
         + ", ".join(f"{x} = excluded.{x}" for x in cols) + ", updated_at = CURRENT_TIMESTAMP",
         (year, *(d.isoformat() if d else None for d in (first, last)), c.status, c.detail,
-         *(d.isoformat() if d else None for d in (c.first_activity, c.asked_on))))
+         *(d.isoformat() if d else None for d in (c.first_activity, c.asked_on)), c.refusals))
 
 
 def write_export(conn, export: Export, *, dialect: str = DIALECT_POSTGRES,
-                 days: Optional[Days] = None, asked_on: Optional[date] = None) -> None:
+                 days: Optional[Days] = None, asked_on: Optional[date] = None,
+                 has_actions_section: bool = False) -> None:
     """Writes the rows of one export and what it says about the years it covers (`days`, or the
-    period of the statement). Idempotent: the same export twice changes nothing."""
+    period of the statement). Idempotent: the same export twice changes nothing.
+    `has_actions_section`: another export of the same query had the corporate actions, so their
+    absence here means there were none."""
     cur = conn.cursor()
     _write_rows(cur, dialect, export.rows)
     days = days or export.days
@@ -242,14 +268,16 @@ def write_export(conn, export: Export, *, dialect: str = DIALECT_POSTGRES,
             read = max(days[0], date(year, 1, 1)), min(days[1], date(year, 12, 31))
             c.asked_on = asked_on or c.asked_on
             if not export.has_trades_section:
-                if c.status != "ok":
-                    c.status, c.detail = "empty", None
+                c.status = "no_section"
+                c.detail = TRADES if export.has_actions_section else f"{ACTIONS},{TRADES}"
             else:
                 if TRADES not in export.no_field:
                     # days read while the field was missing do not count
-                    c.days = join_days(c.days if c.status != "no_field" else None, read)
+                    c.days = join_days(None if c.status in QUERY_PROBLEMS else c.days, read)
                 c.status = "no_field" if export.no_field else "ok"
                 c.detail = ",".join(sorted(export.no_field)) or None
+                if not (export.no_field or export.has_actions_section or has_actions_section):
+                    c.detail = ACTIONS      # the sales are complete, a cash merger may be missing
                 if export.first_activity and export.first_activity.year <= year:
                     c.first_activity = min(filter(None, (
                         c.first_activity, max(export.first_activity, read[0]))))
@@ -259,27 +287,36 @@ def write_export(conn, export: Export, *, dialect: str = DIALECT_POSTGRES,
 
 # --- the years still missing ----------------------------------------------------------------
 
-def missing_years(conn, today: date, *, dialect: str = DIALECT_POSTGRES) -> dict[int, Coverage]:
-    """The years from the account's first activity to now that are not complete, newest first.
-    A year never read gets its row at once, so that it is visible as missing."""
-    cur = conn.cursor()
-    known = _coverage(cur)
+def _first_activity(cur, known: dict[int, Coverage]) -> Optional[date]:
+    """The first day the account is known to have had money or a trade."""
     starts = [c.first_activity for c in known.values()]
     for sql in ("SELECT MIN(trade_date) FROM trades",
                 "SELECT MIN(as_of_date) FROM positions",
                 "SELECT MIN(snapshot_date) FROM net_worth_snapshots WHERE net_worth <> 0"):
         cur.execute(sql)
         starts.append(_day(cur.fetchone()[0]))
-    starts = [d for d in starts if d]
-    if not starts:
+    return min((d for d in starts if d), default=None)
+
+
+def missing_years(conn, today: date, *, dialect: str = DIALECT_POSTGRES,
+                  has_actions_section: bool = False) -> dict[int, Coverage]:
+    """The years from the account's first activity to now that are not complete, newest first.
+    A year never read gets its row at once, so that it is visible as missing. A year read when
+    the query had no corporate actions is read again once the query has them."""
+    cur = conn.cursor()
+    known = _coverage(cur)
+    start = _first_activity(cur, known)
+    if start is None:
         return {}
     out = {}
-    for year in range((today - timedelta(days=1)).year, first_year(min(starts)) - 1, -1):
-        if year not in known:
-            known[year] = Coverage()
-            _save(cur, dialect, year, known[year])
-        c = known[year]
-        if c.status == "no_field" or not year_complete(year, c.days, today):
+    for year in range((today - timedelta(days=1)).year, first_year(start) - 1, -1):
+        c = known.get(year)
+        if c is None or (c.status == "before_account" and year >= start.year):
+            c = c or Coverage()
+            c.status = "refused" if c.refusals else "pending"
+            _save(cur, dialect, year, c)
+        reread = has_actions_section and c.status == "ok" and c.detail == ACTIONS
+        if reread or c.status in QUERY_PROBLEMS or not year_complete(year, c.days, today):
             out[year] = c
     conn.commit()
     return out
@@ -293,10 +330,28 @@ def _periods(year: int, today: date) -> list[Days]:
     return [(date(year, 1, 1), end)]
 
 
+def _due(year: int, c: Coverage, today: date) -> bool:
+    """Whether to ask for this year today: once a day, or once a month after the refusals. Last
+    year, half read, is only waiting for its last statement: always once a day."""
+    if c.asked_on is None:
+        return True
+    waiting = c.days is not None and year >= (today - timedelta(days=1)).year - 1
+    if c.refusals < REFUSALS_BEFORE_MONTHLY or waiting:
+        return c.asked_on != today
+    return today - c.asked_on >= MONTH
+
+
+def _is_refusal(exc: Exception) -> bool:
+    """IBKR answered that it has no such statement: not a busy server, a bad token or a fault."""
+    code = re.search(r"\[(\d+)\]", str(exc)) if isinstance(exc, FlexError) else None
+    return (code is not None and not isinstance(exc, FlexNonTransientError)
+            and code.group(1) not in TRANSIENT_RETRY_CODES | {THROTTLE_CODE})
+
+
 def complete_years(conn, config: IbkrConfig, *, dialect: str = DIALECT_POSTGRES,
                    transport: Optional[Transport] = None,
                    sleep: Callable[[float], None] = time.sleep,
-                   today: Optional[date] = None) -> None:
+                   today: Optional[date] = None, has_actions_section: bool = False) -> None:
     """Asks IBKR for the years still missing, at most `MAX_YEARS_PER_RUN`, each at most once a
     day. A year that IBKR refuses or sends empty keeps what was read of it and stays missing."""
     today = today or clock.today()
@@ -307,46 +362,62 @@ def complete_years(conn, config: IbkrConfig, *, dialect: str = DIALECT_POSTGRES,
         return send(url, params)
 
     for _ in range(MAX_YEARS_PER_RUN):
-        todo = [(y, c) for y, c in missing_years(conn, today, dialect=dialect).items()
-                if c.asked_on != today]
+        missing = missing_years(conn, today, dialect=dialect,
+                                has_actions_section=has_actions_section)
+        todo = [(y, c) for y, c in missing.items() if _due(y, c, today)]
         if not todo:
             return
         # never asked first, then the one that has waited longest; the newest among equals
         year, c = min(todo, key=lambda yc: (yc[1].asked_on or date.min, -yc[0]))
-        problem: Optional[tuple[str, str]] = None
-        stop = False
-        for period in _periods(year, today):
+        problem: Optional[str] = None
+        refused = stop = False
+        failed = []
+        periods = _periods(year, today)
+        for period in periods:       # both halves of a leap year, whatever the first one gives
             try:
                 export = parse_export(fetch(config, spaced, period=period, sleep=sleep,
                                             max_attempts=MAX_ATTEMPTS))
             except (FlexError, ValueError, ET.ParseError) as exc:
                 # a FlexError holds IBKR's own message, never the request
-                problem = "refused", (str(exc)[:200] if isinstance(exc, FlexError)
-                                      else type(exc).__name__)
+                problem = str(exc)[:200] if isinstance(exc, FlexError) else type(exc).__name__
+                refused |= _is_refusal(exc)
+                failed.append(period)
                 stop = isinstance(exc, FlexNonTransientError)
             except Exception as exc:  # noqa: BLE001 - network: the type only, the URL has the token
-                problem, stop = ("refused", type(exc).__name__), True
+                problem, stop = type(exc).__name__, True
+                failed.append(period)
             else:
                 got = export.days
                 if got is None or got[0] < period[0] or got[1] > period[1] \
                         or not export.has_trades_section:
-                    problem = "empty", "no statement for these days"
+                    problem, refused = "no statement for these days", True
+                    failed.append(period)
                 else:
                     # asked from the first day of the period: a later start is the account's own
                     write_export(conn, export, dialect=dialect, days=(period[0], got[1]),
-                                 asked_on=today)
-            if problem:
+                                 asked_on=today, has_actions_section=has_actions_section)
+            if stop:
                 break
+        cur = conn.cursor()
+        known = _coverage(cur)
+        refusals, c = c.refusals, known.get(year, c)
+        start = _first_activity(cur, known)
+        if failed == periods[:-1] and c.days and start and start.year == year \
+                and not began_before(start, periods[-1][0]):
+            # the account began in the second half of a leap year: nothing before it to read
+            problem, c.days = None, (date(year, 1, 1), c.days[1])
+        c.asked_on = today
+        c.refusals = refusals + refused if problem else 0
+        # what the owner has to put right stays, and so does a complete year that was asked again
+        settled = c.status == "ok" and year_complete(year, c.days, today)
+        if problem and c.status not in QUERY_PROBLEMS and not settled:
+            before = refused and c.days is None and start is not None and year < start.year
+            c.status, c.detail = "before_account" if before else "refused", problem
+        _save(cur, dialect, year, c)
+        conn.commit()
         if problem:
-            cur = conn.cursor()
-            c = _coverage(cur).get(year, c)
-            c.asked_on = today
-            if c.status != "no_field":      # still the thing to put right
-                c.status, c.detail = problem
-            _save(cur, dialect, year, c)
-            conn.commit()
             logger.warning("Realized gains of %d not read (%s), to be asked again another day",
-                           year, problem[1])
+                           year, problem)
             if stop:
                 return
         else:
@@ -360,9 +431,10 @@ def update_realized(conn, xml: str | bytes, config: Optional[IbkrConfig],
     export = parse_export(xml)
     write_export(conn, export, dialect=dialect)
     logger.info("Realized gains: %d rows", len(export.rows))
-    if TRADES in export.no_field:
+    if TRADES in export.no_field or not export.has_trades_section:
         missing_years(conn, options.get("today") or clock.today(), dialect=dialect)
-        logger.warning("Realized gains: the Flex query does not export %s in the section Trades",
-                       FIELD)
+        logger.warning("Realized gains: the Flex query does not export the section Trades with "
+                       "%s", FIELD)
     elif config is not None:
-        complete_years(conn, config, dialect=dialect, **options)
+        complete_years(conn, config, dialect=dialect,
+                       has_actions_section=export.has_actions_section, **options)

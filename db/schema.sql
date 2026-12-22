@@ -409,10 +409,12 @@ CREATE TABLE IF NOT EXISTS realized_coverage (
     first_day       DATE,                       -- days of the year read so far; NULL = none
     last_day        DATE,
     status          TEXT NOT NULL
-                    CHECK (status IN ('pending', 'ok', 'no_field', 'refused', 'empty')),
-    detail          TEXT,                       -- no_field: the sections without the field
+                    CHECK (status IN ('pending', 'ok', 'no_field', 'no_section', 'refused',
+                                      'before_account')),
+    detail          TEXT,                       -- sections without the field, or not in the query
     first_activity  DATE,                       -- first day with money or a trade in what was read
     asked_on        DATE,                       -- last day this year was asked for by itself
+    refusals        INTEGER NOT NULL DEFAULT 0, -- answers without the year, in a row
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
