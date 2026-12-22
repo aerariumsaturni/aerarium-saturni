@@ -22,6 +22,7 @@ TAILSCALED = """#!/bin/sh
 echo "tailscaled $*" >>"$WORLD/calls"
 echo "a line with $(cat "$WORLD/secret")"
 trap 'rm -f "$WORLD/alive"; exit 0' TERM
+sleep "$(cat "$WORLD/slow" 2>/dev/null || echo 0)"
 : >"$WORLD/alive"
 while [ ! -e "$WORLD/crash" ]; do sleep 0.05; done
 rm -f "$WORLD/alive" "$WORLD/crash"

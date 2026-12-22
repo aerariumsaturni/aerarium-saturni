@@ -242,7 +242,7 @@ services:
       # Start of the script's SHA-256. Docker Compose does not notice that a mounted file has
       # changed: this line does, so `docker compose up -d` replaces the container after an
       # update. core/tests/test_compose_worker.py says the value to write.
-      aerarium.script: "2403c7fed8ea86ef"
+      aerarium.script: "8bfbc33da73089b6"
     read_only: true
     cap_drop: [ALL]
     cap_add: [NET_RAW, DAC_OVERRIDE]
