@@ -126,6 +126,15 @@ def test_the_key_is_used_once_and_erased(remote):
     assert KEY not in "\n".join(remote.calls()) + remote.output       # nor in the list of processes
 
 
+def test_the_key_waits_for_a_daemon_that_starts_slowly(remote):
+    _key(remote)
+    remote.set("slow", "1")
+    remote.start()
+    remote.wants(True)
+    assert eventually(lambda: (remote.world / "key-used").exists())
+    assert len([c for c in remote.calls() if c.startswith("up")]) == 1
+
+
 def test_a_refused_key_falls_back_to_the_link(remote):
     _key(remote)
     remote.start()

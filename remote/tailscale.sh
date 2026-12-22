@@ -270,7 +270,7 @@ begin() {
     state=starting login_url='' address='' error='' waited=0 key_failed=no
     halt up
     if running daemon; then stop_serving; else start_daemon; fi
-    connect
+    joining=yes
 }
 
 follow() {
@@ -278,7 +278,7 @@ follow() {
         halt daemon
         state=starting login_url='' address=''
         start_daemon
-        connect
+        joining=yes
         return
     fi
     if ended up; then
@@ -298,6 +298,12 @@ follow() {
     login_url=''
     look || backend=''
     waited=$((waited + 1))
+    # Only once the daemon answers: before, `up` ends at once and a key would be spent for nothing.
+    if [ "$joining" = yes ] && [ -n "$backend" ]; then
+        joining=no
+        connect
+        return
+    fi
     case $backend in
         Running)
             [ -e "$STATE/known" ] || : >"$STATE/known"
@@ -351,7 +357,7 @@ trap leave TERM INT
 
 mkdir -p "$DIR" "$STATE" "$RUN"
 rm -f "${RUN:?}/daemon.pid" "${RUN:?}/daemon.done" "${RUN:?}/up.pid" "${RUN:?}/up.done" "${RUN:?}/key"
-applied='' said='' logged='' silent=0 checked=0 serving='' with_key=no
+applied='' said='' logged='' silent=0 checked=0 serving='' with_key=no joining=no
 
 while :; do
     read_wanted
