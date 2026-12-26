@@ -1,11 +1,10 @@
-"""Config del connettore benchmark — nessun segreto (l'endpoint MSCI è anonimo:
-niente chiavi).
+"""Config del connettore benchmark — nessun segreto (i file sono pubblici: niente chiavi).
 
-- BENCHMARKS: gli indici da importare vivono IN CODICE (sono parte del prodotto:
+- BENCHMARKS: i fondi da importare vivono IN CODICE (sono parte del prodotto:
   il pannello confronta ESATTAMENTE queste serie), non in .env.
 - BENCHMARK_START_DATE (env, opzionale): inizio dello storico al PRIMO run di
   un indice (tabella vuota per quel simbolo). Default 2023-01-01. Dal secondo
-  run in poi si scarica solo la coda (ultima data in tabella - OVERLAP_DAYS).
+  run in poi si scrive solo la coda (ultima data in tabella - OVERLAP_DAYS).
 - PostgresConfig: identica agli altri connettori (stesso DB applicativo).
 
 ⚠️ Le etichette e i simboli sono DUPLICATI in api/queries.py (_BENCHMARK_SERIES)
@@ -22,45 +21,48 @@ import os
 
 @dataclass(frozen=True)
 class BenchmarkSpec:
-    """Un indice da importare e confrontare.
+    """Un fondo da importare e confrontare.
 
-    symbol:     chiave dello store (benchmark_prices.symbol) — leggibile e stabile.
-    index_code: codice MSCI dell'indice (parametro index_codes dell'endpoint).
-    label:      etichetta leggibile (dice che è un INDICE, non un ETF:).
-    key:        chiave stabile della serie nell'API (= symbol).
-    currency:   valuta dei livelli richiesti all'endpoint (currency_symbol).
+    symbol:   chiave dello store (benchmark_prices.symbol) — leggibile e stabile.
+    ticker:   nome del file dello storico sul sito del gestore (fetch.NAV_URL).
+    isin:     deve comparire nel file: protegge da un fondo diverso.
+    label:    etichetta leggibile (l'indice seguito e il fondo).
+    key:      chiave stabile della serie nell'API (= symbol).
+    currency: valuta delle quote; la conversione avviene al layer di lettura (tassi BCE).
     """
     symbol: str
-    index_code: str
+    ticker: str
+    isin: str
     label: str
     key: str
-    currency: str = "EUR"
+    currency: str = "USD"
 
 
-# Indici MSCI Net Return in EUR.
-# - 892400 MSCI ACWI: sostituisce VWCE.DE. NB: VWCE replica il FTSE All-World e
-#   paga un TER; l'indice è lordo di costi -> la curva è «il mercato globale».
-# - 984000 MSCI USA: sostituisce ^SP500TR. NB: MSCI USA (large+mid) ≠ S&P 500.
+# Quote (NAV) di ETF ad ACCUMULAZIONE: i dividendi restano nel fondo, quindi la quota si
+# muove come l'indice net return, meno i costi del fondo. Gli ETF a distribuzione non vanno
+# bene: la quota scende a ogni dividendo.
 BENCHMARKS: tuple[BenchmarkSpec, ...] = (
     BenchmarkSpec(
-        symbol="MSCI_ACWI_NR_EUR",
-        index_code="892400",
-        label="MSCI ACWI Net Return EUR",
-        key="MSCI_ACWI_NR_EUR",
+        symbol="SPYY",
+        ticker="spyy-gy",
+        isin="IE00B44Z5B48",
+        label="MSCI ACWI (ETF SPYY)",
+        key="SPYY",
     ),
+    # storico dal 2023-10-31, data di lancio del fondo
     BenchmarkSpec(
-        symbol="MSCI_USA_NR_EUR",
-        index_code="984000",
-        label="MSCI USA Net Return EUR",
-        key="MSCI_USA_NR_EUR",
+        symbol="SPYL",
+        ticker="spyl-gy",
+        isin="IE000XZSV718",
+        label="S&P 500 (ETF SPYL)",
+        key="SPYL",
     ),
 )
 
-# Inizio dello storico al primo run (disponibile dal 2023-01-02;
-# prima non provato).
+# Inizio dello storico al primo run (i file partono dal lancio di ogni fondo).
 DEFAULT_START_DATE = date(2023, 1, 1)
 
-# Overlap dei run incrementali: si richiedono di nuovo gli ultimi N giorni già
+# Overlap dei run incrementali: si riscrivono gli ultimi N giorni già
 # in tabella, così una rettifica della fonte viene riscritta in place (upsert)
 # e la finestra non è mai vuota nei giorni senza nuovi dati (weekend).
 OVERLAP_DAYS = 7

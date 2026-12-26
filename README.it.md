@@ -32,7 +32,6 @@ Il nome viene dall'*aerarium Saturni*, il tesoro dell'antica Roma. Era custodito
   <img src="brand/providers/paypal.svg" width="160" alt="PayPal">
   <img src="brand/providers/alpian.svg" width="160" alt="Alpian">
   <img src="brand/providers/ecb.svg" width="160" alt="European Central Bank">
-  <img src="brand/providers/msci.svg" width="160" alt="MSCI">
 </p>
 
 Ogni banca e ogni broker è spento finché non lo accendi, quindi colleghi solo le banche e i broker che usi. Enable Banking raggiunge [molte altre banche](https://enablebanking.com/open-banking-apis) oltre a quelle mostrate qui.
@@ -84,7 +83,7 @@ Gli screenshot usano dati inventati. L'interfaccia web è in inglese o in italia
 | Enable Banking | Ogni banca supportata da Enable Banking. Provato con Revolut, Buddy Bank e PayPal | API bancaria (PSD2) |
 | Alpian | Estratti conto | Esportazione CSV |
 | BCE | Tassi di cambio | Tassi di riferimento pubblici |
-| MSCI | Livelli dell'indice di benchmark (MSCI ACWI e MSCI USA) | Spento per impostazione predefinita. Un indirizzo non documentato del sito di MSCI. Le condizioni di MSCI possono vietare l'uso automatico: [leggi prima qui](docs/it/getting-started.md#benchmark-benchmark) |
+| State Street (ETF SPDR) | Quote giornaliere di due ETF indicizzati, per il benchmark (MSCI ACWI e S&P 500) | Spento per impostazione predefinita. I file offerti dalle pagine dei fondi. Le condizioni del sito consentono solo l'uso personale: [leggi prima qui](docs/it/getting-started.md#benchmark-benchmark) |
 
 Alpian si importa dalla sua esportazione CSV, perché Enable Banking non supporta Alpian.
 

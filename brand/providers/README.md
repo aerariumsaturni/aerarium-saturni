@@ -12,7 +12,6 @@ Sources, read on 2026-12-22:
 | `buddy-bank.svg` | buddybank.com, site logo |
 | `ecb.svg` | ecb.europa.eu, site logo |
 | `interactive-brokers.svg` | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Interactive_Brokers_Logo_(2014).svg) |
-| `msci.svg` | [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:MSCI_logo_2019.svg) |
 | `paypal.svg`, `revolut.svg` | [Simple Icons](https://simpleicons.org) 15.0.0 |
 
 To add one: a 200×104 tile with the logo centred above the name, in the same two colours, from an official source listed here.

@@ -411,9 +411,9 @@ The line is in the summary at the end of the log. With an empty inbox the step d
 
 ### Benchmark (`benchmark`)
 
-Index levels for the comparison with a benchmark (MSCI ACWI and MSCI USA, end-of-day data). It needs no key and is off by default.
+Daily unit values of two index ETFs, for the comparison with a benchmark: SPYY follows the MSCI ACWI (world), SPYL the S&P 500. Both reinvest dividends, so their value moves like the index with dividends, minus the fund's costs. SPYL starts on 31 October 2023. The values are in dollars and are converted with the ECB rates. It needs no key and is off by default.
 
-**Before you turn it on:** MSCI's terms of use may forbid automated downloads of its index data. The connector reads, once a day for each index, an address of the MSCI website that is not a documented service. Whether you may do that is for you to check with [MSCI's terms](https://www.msci.com/terms-of-use). The address can also change or refuse the request. Without this connector everything else works, only without the comparison with an index.
+**Before you turn it on:** the connector downloads, once a day for each fund, the file with the unit values that State Street offers on its fund pages. The website's terms allow personal use and forbid passing the data on. Whether your use fits is for you to check with [those terms](https://www.ssga.com/de/en_gb/footer/terms-and-conditions). The file can also change or stop being offered. Without this connector everything else works, only without the comparison with an index.
 
 To turn it on, set:
 

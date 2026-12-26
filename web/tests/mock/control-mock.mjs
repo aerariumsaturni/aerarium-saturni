@@ -163,7 +163,7 @@ function altre() {
     base({ id: "ibkr", provider: "ibkr", name: tr("ibkr.name"), logo: "interactive-brokers", accounts: 1, last_update: fra(0, -3), actions: ["update", "manage", "turn_off"],
       ...(lacking.length ? { missing: lacking, state: "setup", summary: riga("setup.summary"), detail: riga("setup.detail", { names: lacking[0].label }), fix_steps: tr("ibkr.setup_help"), actions: ["manage", "turn_off"] } : {}) }),
     base({ id: "alpiancsv", provider: "alpiancsv", kind: "manual", name: tr("alpiancsv.name"), logo: "alpian", accounts: 1, last_update: fra(-4), detail: riga("statement.detail", { date: data(fra(-6)) }), actions: ["upload", "manage", "turn_off"] }),
-    base({ id: "benchmark", provider: "benchmark", name: tr("benchmark.name"), logo: "msci", last_update: fra(0, -3), actions: ["update", "manage", "turn_off"] }),
+    base({ id: "benchmark", provider: "benchmark", name: tr("benchmark.name"), last_update: fra(0, -3), actions: ["update", "manage", "turn_off"] }),
   ];
 }
 const elenco = () => righe().map((r) => {

@@ -1,4 +1,4 @@
-"""Benchmark index levels (MSCI end-of-day data) for the portfolio comparison."""
+"""Daily unit values of two index ETFs, for the portfolio comparison."""
 
 from core.providers import Provider
 

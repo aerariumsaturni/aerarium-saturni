@@ -404,8 +404,8 @@ function benchmark(q) {
     range, fx_incomplete: false, ...meta(q.get("ccy") || "EUR"),
     series: [
       { key: "portfolio", label: L("Portafoglio (TWR)", "Portfolio (TWR)"), points: s(INDICI.portafoglio) },
-      { key: "MSCI_ACWI_NR_EUR", label: "MSCI ACWI Net Return EUR", points: s(INDICI.mercato) },
-      { key: "MSCI_USA_NR_EUR", label: "MSCI USA Net Return EUR", points: s(INDICI.usa) },
+      { key: "SPYY", label: "MSCI ACWI (ETF SPYY)", points: s(INDICI.mercato) },
+      { key: "SPYL", label: "S&P 500 (ETF SPYL)", points: s(INDICI.usa) },
     ],
   };
 }

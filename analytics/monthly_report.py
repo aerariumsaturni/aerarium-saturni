@@ -147,9 +147,9 @@ _BANK_SQL_A = sql_fonti_bancarie("a")  # perimetro: bank_movements.BANK_SOURCES
 _IBKR_SOURCE = "ibkr"
 
 # Benchmark letti da benchmark_prices (duplicato di api/queries._BENCHMARK_SERIES;
-# l'elenco degli import vive in connectors/benchmark/config.py). Indici
-# MSCI Net Return gia' in EUR (ACWI = mercato globale, USA ≠ S&P 500).
-_BENCHMARK_SYMBOLS: tuple[str, ...] = ("MSCI_ACWI_NR_EUR", "MSCI_USA_NR_EUR")
+# l'elenco degli import vive in connectors/benchmark/config.py). Quote
+# in USD di due ETF (SPYY = MSCI ACWI, mercato globale; SPYL = S&P 500).
+_BENCHMARK_SYMBOLS: tuple[str, ...] = ("SPYY", "SPYL")
 
 _MESE_RE = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
 

@@ -88,7 +88,7 @@ def test_off(ibkr):
     assert row["actions"] == ["turn_on", "manage"]
 
 
-@pytest.mark.parametrize("lang, words", [("en", "may forbid automated"), ("it", "possono vietare")])
+@pytest.mark.parametrize("lang, words", [("en", "allow personal use"), ("it", "consentono l'uso personale")])
 def test_the_terms_of_a_source_are_told_where_it_is_turned_on(page, lang, words):
     page.monkeypatch.setenv("APP_LANGUAGE", lang)
     row = one(page, "benchmark")

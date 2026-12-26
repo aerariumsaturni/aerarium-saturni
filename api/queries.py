@@ -849,13 +849,11 @@ def get_liquidity(conn: Any, range_str: str, ccy: str = EUR) -> dict[str, Any]:
 # in connectors/benchmark/config.py (BENCHMARKS): l'API non può importare il
 # package dei connettori (l'immagine Docker api non lo contiene, vedi
 # api/Dockerfile), quindi le due liste vanno tenute allineate a mano.
-# indici MSCI Net Return con livelli GIA' in EUR (fonte MSCI al posto di
-# Yahoo). L'etichetta dice che sono INDICI (lordi di costi), non gli ETF.
+# Quote in USD di ETF ad accumulazione, convertite qui sotto. L'etichetta dice
+# l'indice seguito e che è un ETF (al netto dei suoi costi).
 _BENCHMARK_SERIES: tuple[dict[str, str], ...] = (
-    {"symbol": "MSCI_ACWI_NR_EUR", "key": "MSCI_ACWI_NR_EUR",
-     "label": "MSCI ACWI Net Return EUR"},
-    {"symbol": "MSCI_USA_NR_EUR", "key": "MSCI_USA_NR_EUR",
-     "label": "MSCI USA Net Return EUR"},
+    {"symbol": "SPYY", "key": "SPYY", "label": "MSCI ACWI (ETF SPYY)"},
+    {"symbol": "SPYL", "key": "SPYL", "label": "S&P 500 (ETF SPYL)"},
 )
 
 
@@ -865,9 +863,7 @@ def _carica_benchmark_eur(
     """Carica la serie prezzi di un benchmark CONVERTITA in EUR.
 
     La conversione avviene qui, al layer di lettura (scelta fissata): in tabella
-    il prezzo resta in valuta nativa. Con la fonte MSCI i livelli sono
-    già in EUR e la conversione è un no-op; resta come difesa se una serie
-    arrivasse in un'altra valuta. Il tasso è quello BCE «più recente <= data»
+    il prezzo resta in valuta nativa (USD per i fondi di oggi). Il tasso è quello BCE «più recente <= data»
     (stessa convenzione di connectors/ecb/convert.lookup_rate; la subquery
     correlata la esprime in SQL comune Postgres/SQLite perché l'API non può
     importare il package dei connettori — vedi nota su _BENCHMARK_SERIES).
