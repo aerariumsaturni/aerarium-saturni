@@ -332,3 +332,84 @@ def test_query_della_guardia_valide_per_psycopg(conn):
     righe = passo_mod.carica_righe_banca(cur, DIALECT_POSTGRES, ("Revolut",), date(2026, 6, 1),
                                          date(2026, 6, 30))
     assert len(righe) == 2
+
+
+# --- pagamento misto e cambi -------------------------------------------------------------------
+
+MISTO = "eb:hash-paypal-sintetico-0001:PPREF0000000001"      # -10,00 EUR del 2026-06-01
+
+
+def _rendi_misto(conn, saldo="2.50", carta="-7.50") -> int:
+    pk = conn.execute("SELECT id FROM accounts WHERE institution = 'PayPal' AND currency = 'EUR'"
+                      ).fetchone()[0]
+    conn.execute("INSERT INTO balances (account_id, balance, currency, as_of_date, base_currency) "
+                 "VALUES (?, ?, 'EUR', '2026-05-31', 'EUR')", (pk, saldo))
+    conn.execute("UPDATE transactions SET amount = ?, amount_base = ? WHERE raw_ref = 'eb:rev-1'",
+                 (carta, carta))
+    conn.commit()
+    return conn.execute("SELECT id FROM transactions WHERE raw_ref = 'eb:rev-1'").fetchone()[0]
+
+
+def _promossa(conn, raw_ref=MISTO):
+    r = conn.execute("SELECT amount, amount_base FROM transactions WHERE raw_ref = ?",
+                     (raw_ref,)).fetchone()
+    return r and tuple(float(x) for x in r)
+
+
+def test_pagamento_misto_promuove_solo_la_parte_dal_saldo(conn):
+    carta = _rendi_misto(conn)
+    _passo(conn)
+    assert _promossa(conn) == (-2.5, -2.5)
+    assert conn.execute("SELECT stato, metodo, gemella_tx_id FROM paypal_movimenti "
+                        "WHERE raw_ref = ?", (MISTO,)).fetchone() == ("saldo", "esatto", carta)
+    prima = _checksum(conn)
+    _passo(conn)
+    assert _checksum(conn) == prima
+
+
+def test_marca_misto_corregge_una_riga_gia_promossa_per_intero(conn):
+    carta = _rendi_misto(conn, saldo="50")          # il saldo bastava: matura per intero
+    _passo(conn)
+    assert _promossa(conn) == (-10.0, -10.0)
+    conn.execute("UPDATE transactions SET category = 'Svago' WHERE raw_ref = ?", (MISTO,))
+    with pytest.raises(passo_mod.ConfermaMancante):
+        passo_mod.marca(conn, DIALECT_SQLITE, MISTO, "saldo", conferma=False, gemella_tx_id=carta)
+    assert _promossa(conn) == (-10.0, -10.0)
+    for _ in range(2):                              # rifarlo non cambia nulla
+        passo_mod.marca(conn, DIALECT_SQLITE, MISTO, "saldo", conferma=True, gemella_tx_id=carta)
+        assert _promossa(conn) == (-2.5, -2.5)
+    assert conn.execute("SELECT category FROM transactions WHERE raw_ref = ?",
+                        (MISTO,)).fetchone() == ("Svago",)
+    _passo(conn)
+    assert _promossa(conn) == (-2.5, -2.5)
+    # e si torna indietro
+    passo_mod.marca(conn, DIALECT_SQLITE, MISTO, "saldo", conferma=True)
+    assert _promossa(conn) == (-10.0, -10.0)
+    assert conn.execute("SELECT gemella_tx_id FROM paypal_movimenti WHERE raw_ref = ?",
+                        (MISTO,)).fetchone() == (None,)
+
+
+def test_marca_misto_rifiuta_una_riga_che_non_puo_esserlo(conn):
+    _rendi_misto(conn, saldo="50")
+    _passo(conn)
+    altra = conn.execute("SELECT id FROM transactions WHERE raw_ref LIKE '%PPREF0000000002'").fetchone()[0]
+    for gemella, errore in ((altra, ValueError), (99999, LookupError)):
+        with pytest.raises(errore):
+            passo_mod.marca(conn, DIALECT_SQLITE, MISTO, "saldo", conferma=True,
+                            gemella_tx_id=gemella)
+    assert _promossa(conn) == (-10.0, -10.0)
+
+
+def test_un_cambio_dentro_paypal_non_e_un_entrata(conn):
+    ref = "eb:hash-paypal-sintetico-0001:PPREF0000000002"
+    conn.execute("UPDATE paypal_movimenti SET bank_transaction_code = 'PAYMENT/CURRENCY_TRANSFER' "
+                 "WHERE raw_ref = ?", (ref,))
+    _passo(conn)
+    assert conn.execute("SELECT category FROM transactions WHERE raw_ref = ?",
+                        (ref,)).fetchone() == ("EXCHANGE",)
+    # vale anche per uno promosso da una versione che non lo sapeva
+    conn.execute("UPDATE transactions SET category = 'PAYMENT/CURRENCY_TRANSFER' "
+                 "WHERE raw_ref = ?", (ref,))
+    _passo(conn)
+    assert conn.execute("SELECT category, count(*) FROM transactions WHERE category = 'EXCHANGE'"
+                        ).fetchone() == ("EXCHANGE", 1)

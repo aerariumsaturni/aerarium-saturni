@@ -230,3 +230,66 @@ def test_determinismo_input_permutato_stesso_esito():
         rnd.shuffle(m2)
         rnd.shuffle(r2)
         assert firma(m2, r2) == attesa
+
+
+# --- pagamento misto: saldo fino a zero, il resto dalla carta ---------------------------------
+
+IERI, DOMANI = D - timedelta(days=1), D + timedelta(days=1)
+
+
+def _saldi(*righe):
+    return {"EUR": list(righe)}
+
+
+@pytest.mark.parametrize("saldi", [
+    _saldi((IERI, 4.5)),                                # speso prima della lettura del giorno
+    _saldi((IERI, 1.0), (D, 4.5), (DOMANI, 0.0)),       # un'entrata di ieri, letta stamattina
+])
+def test_misto_saldo_e_carta(saldi):
+    e = _esegui([pp(1, -35.0)], [banca(100, -30.5, D + timedelta(days=2))], saldi=saldi)[1]
+    assert (e.stato, e.metodo, e.gemella_tx_id, e.ritardo_giorni) == (SALDO, "esatto", 100, 2)
+
+
+def test_misto_dopo_un_altra_spesa_dello_stesso_giorno():
+    e = _esegui([pp(1, -20.0), pp(2, -35.0)], [banca(100, -30.5)], saldi=_saldi((IERI, 24.5)))
+    assert (e[1].stato, e[1].gemella_tx_id) == (SALDO, None)
+    assert (e[2].stato, e[2].gemella_tx_id) == (SALDO, 100)
+
+
+def test_senza_saldi_o_con_un_saldo_che_basta_matura_per_intero():
+    for saldi in (None, {}, _saldi((IERI, 35.0)), _saldi((IERI, 80.0))):
+        e = _esegui([pp(1, -35.0)], [banca(100, -30.5)], saldi=saldi)[1]
+        assert (e.stato, e.gemella_tx_id) == (SALDO, None)
+
+
+def test_forse_misto_resta_in_attesa_e_si_segnala():
+    # saldo che non spiega la differenza, o due righe bancarie uguali: non si conta due volte
+    for righe, saldo in (([banca(100, -30.5)], 3.0),
+                         ([banca(100, -30.5), banca(101, -30.5)], 4.5)):
+        e = _esegui([pp(1, -35.0)], righe, saldi=_saldi((IERI, saldo)))[1]
+        assert (e.stato, e.segnalazione) == (IN_ATTESA, "ambigua")
+
+
+def test_un_saldo_andato_sotto_zero_ha_pagato_tutto():
+    e = _esegui([pp(1, -17.0)], [banca(100, -0.5)],
+                saldi=_saldi((IERI, 5.5), (D + timedelta(days=4), -11.5)))[1]
+    assert (e.stato, e.segnalazione, e.gemella_tx_id) == (SALDO, None, None)
+
+
+def test_una_spesa_col_denaro_arrivato_lo_stesso_giorno_matura():
+    e = _esegui([pp(1, 100.0), pp(2, -80.0)], [banca(100, -15.0)],
+                saldi=_saldi((IERI, 0.0), (DOMANI, 20.0)))
+    assert (e[2].stato, e[2].segnalazione, e[2].gemella_tx_id) == (SALDO, None, None)
+
+
+def test_misto_non_vale_per_le_entrate_ne_senza_la_scritta_paypal():
+    saldi = _saldi((IERI, 4.5))
+    assert _esegui([pp(1, 35.0)], [banca(100, 30.5)], saldi=saldi)[1].gemella_tx_id is None
+    assert _esegui([pp(1, -35.0)], [banca(100, -30.5, testo="NEGOZIO")],
+                   saldi=saldi)[1].gemella_tx_id is None
+
+
+def test_la_gemella_di_un_misto_non_si_riusa_e_non_e_tardiva():
+    misto = pp(1, -35.0, stato=SALDO, gemella=100)
+    e = _esegui([misto, pp(2, -30.5)], [banca(100, -30.5)])
+    assert set(e) == {2} and e[2].gemella_tx_id is None
