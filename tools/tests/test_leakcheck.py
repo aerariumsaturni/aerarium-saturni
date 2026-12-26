@@ -257,3 +257,10 @@ def test_relative_file_root_is_matched_from_the_working_directory(tmp_path, monk
     assert allowed == []
     denied = scan_paths([Path("./docs/brand/x.png")], [], list(leakcheck.DEFAULT_BINARY_OK))
     assert [f.kind for f in denied] == ["unscanned"]
+
+
+def test_a_package_checksum_is_not_an_iban(tmp_path):
+    checksum = '"integrity": "sha512-' + INVENTED + "/" + "a1B2" * 16 + '=="'
+    assert scan_paths([write(tmp_path, "package-lock.json", checksum)], [], []) == []
+    after = write(tmp_path, "other.json", checksum + ' "account": "' + INVENTED + '"')
+    assert kinds(scan_paths([after], [], [])) == {"iban"}

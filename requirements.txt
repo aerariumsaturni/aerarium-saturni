@@ -15,11 +15,11 @@ fastapi==0.115.12
 uvicorn==0.34.3
 
 # Settings/config da .env (segreti solo in .env, mai nel codice).
-python-dotenv==1.0.1
+python-dotenv==1.2.2
 
 # Connettore Enable Banking: JWT RS256 firmato con la chiave
 # privata RSA dell'app (auth API EB). [crypto] include cryptography per RS256.
-PyJWT[crypto]==2.13.0
+PyJWT[crypto]==2.15.1
 
 # Connettore Buddybank PDF «LISTA MOVIMENTI» (backfill storico one-shot da host,
 # come revolutcsv: NON serve nell'immagine Docker dei job). Licenza MIT, scelta
@@ -27,7 +27,7 @@ PyJWT[crypto]==2.13.0
 pdfplumber==0.11.10
 
 # Test.
-pytest==8.3.3
+pytest==9.0.3
 # Parses docker-compose.yml in the Compose shape tests (core/tests/test_cli.py, monitor).
 PyYAML==6.0.3
 

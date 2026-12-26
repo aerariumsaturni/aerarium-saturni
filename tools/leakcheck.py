@@ -53,6 +53,9 @@ IBAN_CANDIDATE = re.compile(
     r"(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?:[" + IBAN_SEPARATORS + r"]{0,8}[A-Z0-9]){11,30}(?![A-Za-z0-9])",
     re.IGNORECASE,
 )
+# The checksum of a package in a lockfile (`sha512-` and base64): random letters and digits, and
+# now and then a run of them passes the IBAN check.
+_PACKAGE_CHECKSUM = re.compile(r"\bsha(?:256|384|512)-[A-Za-z0-9+/]{43,}={0,2}")
 _IBAN_SEPARATOR_STRIP = re.compile("[" + IBAN_SEPARATORS + "]")
 # The domain must end in an alphabetic TLD of 2+ letters ("pkg@1.2.3" is not an email).
 EMAIL = re.compile(
@@ -86,7 +89,7 @@ def _mod97_ok(iban: str) -> bool:
 
 def _ibans(line: str) -> list[str]:
     found = []
-    for m in IBAN_CANDIDATE.finditer(line):
+    for m in IBAN_CANDIDATE.finditer(_PACKAGE_CHECKSUM.sub("", line)):
         compact = _IBAN_SEPARATOR_STRIP.sub("", m.group(0)).upper()
         for end in range(min(len(compact), 34), 14, -1):
             cand = compact[:end]
