@@ -3,6 +3,7 @@
     python -m connectors.enablebanking.paypal                 # passo dell'ingest (default)
     python -m connectors.enablebanking.paypal passo
     python -m connectors.enablebanking.paypal marca <raw_ref> carta|saldo [--gemella ID] [--si]
+    # `saldo --gemella ID` = pagamento misto: dal saldo solo cio' che la riga bancaria non copre
     python -m connectors.enablebanking.paypal importa --details F --balances F --transactions F \
         --data-fetch AAAA-MM-GG                               # storico iniziale, 0 chiamate EB
 
@@ -10,7 +11,9 @@ PASSO (dopo `enablebanking` e `alpiancsv`, prima di `categorie`): rivaluta le ri
 `in_attesa` dell'anticamera `paypal_movimenti` con `analytics/paypal_abbinamento.py` e
 - `carta` -> resta nell'anticamera con la sua gemella bancaria (fonte di verità: la banca);
 - `saldo` -> PROMOSSA in `transactions` (stesso raw_ref, formato EB), da lì è spesa o entrata
-  come ogni riga bancaria (per le categorie vale la precedenza di analytics/categorie.py);
+  come ogni riga bancaria (per le categorie vale la precedenza di analytics/categorie.py).
+  Se e' un pagamento misto (saldo + carta) ha anche una gemella, e si promuove solo la parte
+  uscita dal saldo: il resto e' gia' la riga bancaria;
 - `in_attesa` -> si rivaluta al prossimo ingest (segnalata se le candidate per cambio sono più
   d'una). Le righe definitive non si toccano mai; una gemella tardiva si segnala soltanto.
 
@@ -45,6 +48,7 @@ from analytics.paypal_abbinamento import (
     RigaBanca,
     abbina,
     parametri_da_env,
+    quota_saldo,
 )
 from analytics.valuta import EUR, Convertitore
 from core import clock
@@ -69,6 +73,9 @@ logger = logging.getLogger("connectors.enablebanking.paypal")
 
 # Campi personali esclusi dal log del backup di `marca`.
 CAMPI_PERSONALI = frozenset({"counterparty", "description"})
+# Un cambio fra le valute del conto PayPal: denaro proprio, come EXCHANGE di Revolut.
+CAMBIO_PAYPAL = "CURRENCY_TRANSFER"
+CATEGORIA_CAMBIO = "EXCHANGE"
 OMESSO_NEL_LOG = "<omesso: vedi paypal_movimenti>"
 
 
@@ -187,17 +194,35 @@ def freschezza_fonti(cur, dialect: str, fonti: Sequence[str]) -> dict[str, date]
     return out
 
 
+def _saldi(cur) -> dict[str, list[tuple[date, float]]]:
+    """Per valuta, i saldi PayPal letti: (giorno, saldo) in ordine di data."""
+    cur.execute("SELECT upper(b.currency), b.as_of_date, b.balance FROM balances b "
+                "JOIN accounts a ON a.id = b.account_id "
+                f"WHERE a.source = '{SOURCE}' AND a.institution = '{INSTITUTION_PAYPAL}' "
+                "ORDER BY b.as_of_date")
+    saldi: dict[str, list[tuple[date, float]]] = {}
+    for val, giorno, importo in cur.fetchall():
+        saldi.setdefault(val, []).append((_d(giorno), float(importo)))
+    return saldi
+
+
 # --- scrittura -----------------------------------------------------------------------
 
-def _promuovi(cur, dialect: str, mov_id: int) -> int:
+def _promuovi(cur, dialect: str, mov_id: int, gemella_tx_id: Optional[int] = None) -> int:
     """INSERT in transactions della riga dell'anticamera (formato EB), ritorna l'id.
 
+    Con una gemella (pagamento misto) l'importo è solo la parte uscita dal saldo.
     Idempotente: ON CONFLICT (raw_ref) DO NOTHING, poi si rilegge l'id per raw_ref.
     """
     ph = _placeholder(dialect)
     cur.execute("SELECT account_id, date, amount, currency, counterparty, description, "
                 f"bank_transaction_code, raw_ref FROM paypal_movimenti WHERE id = {ph}", (mov_id,))
     acc, d, amount, valuta, cp, desc, btc, raw_ref = cur.fetchone()
+    if gemella_tx_id is not None:
+        amount = quota_saldo(float(amount), _importo_gemella(cur, dialect, gemella_tx_id,
+                                                             float(amount), valuta))
+    if (btc or "").rsplit("/", 1)[-1] == CAMBIO_PAYPAL:
+        btc = CATEGORIA_CAMBIO
     riga = TransactionRow(account_key="", date=_d(d), amount=Decimal(str(amount)), currency=valuta,
                           amount_base=Decimal(str(amount)) if valuta.upper() == EUR else None,
                           fx_rate=Decimal("1.0") if valuta.upper() == EUR else None,
@@ -212,6 +237,22 @@ def _promuovi(cur, dialect: str, mov_id: int) -> int:
     )
     cur.execute(f"SELECT id FROM transactions WHERE raw_ref = {ph}", (raw_ref,))
     return int(cur.fetchone()[0])
+
+
+def _importo_gemella(cur, dialect: str, tx_id: int, importo: float, valuta: str) -> float:
+    """L'importo della riga bancaria di un pagamento misto: stessa valuta, stesso verso, meno."""
+    cur.execute("SELECT t.amount, t.currency, a.institution FROM transactions t "
+                f"JOIN accounts a ON a.id = t.account_id WHERE t.id = {_placeholder(dialect)}",
+                (tx_id,))
+    r = cur.fetchone()
+    if r is None:
+        raise LookupError(f"nessuna riga in transactions con id {tx_id}")
+    parte = float(r[0])
+    if r[2] == INSTITUTION_PAYPAL or r[1].upper() != valuta.upper() \
+            or parte * importo <= 0 or abs(parte) >= abs(importo):
+        raise ValueError(f"la riga {tx_id} non può essere la parte in banca di questo movimento: "
+                         "serve un altro conto, la stessa valuta e un importo più piccolo")
+    return parte
 
 
 def _applica(cur, dialect: str, e: Esito, adesso: str) -> str:
@@ -239,21 +280,32 @@ def _applica(cur, dialect: str, e: Esito, adesso: str) -> str:
                 e.raw_ref, e.segnalazione_tx_id, e.raw_ref)
         return "tardiva"
     if e.stato == SALDO:
-        tx_id = _promuovi(cur, dialect, e.id)
+        tx_id = _promuovi(cur, dialect, e.id, e.gemella_tx_id)
         cur.execute(
-            f"UPDATE paypal_movimenti SET stato = '{SALDO}', promossa_tx_id = {ph}, "
+            f"UPDATE paypal_movimenti SET stato = '{SALDO}', metodo = {ph}, gemella_tx_id = {ph}, "
+            f"promossa_tx_id = {ph}, "
             f"valutata_il = {ph}, segnalazione = NULL, segnalazione_tx_id = NULL "
             f"WHERE id = {ph} AND stato = '{IN_ATTESA}'",
-            (tx_id, adesso, e.id))
+            (e.metodo, e.gemella_tx_id, tx_id, adesso, e.id))
         return SALDO
     # in_attesa: aggiorna solo la segnalazione (ambigua o nessuna)
     cur.execute(f"UPDATE paypal_movimenti SET segnalazione = {ph} "
                 f"WHERE id = {ph} AND stato = '{IN_ATTESA}'", (e.segnalazione, e.id))
     if e.segnalazione:
-        logger.warning("PayPal %s: %d candidate per cambio, resta in attesa (marca a mano).",
-                       e.raw_ref, e.n_candidate_cambio)
+        logger.warning("PayPal %s: %s, resta in attesa (marca a mano).", e.raw_ref,
+                       f"{e.n_candidate_cambio} candidate per cambio" if e.n_candidate_cambio
+                       else "forse pagato in parte dal saldo e in parte con carta")
         return "ambigua"
     return ""
+
+
+def _categoria_dei_cambi(cur, dialect: str) -> None:
+    """I cambi promossi prima che `_promuovi` li riconoscesse: denaro proprio, non un'entrata."""
+    ph = _placeholder(dialect)
+    cur.execute(f"UPDATE transactions SET category = {ph} WHERE category <> {ph} AND id IN "
+                "(SELECT promossa_tx_id FROM paypal_movimenti WHERE promossa_tx_id IS NOT NULL "
+                f"AND bank_transaction_code LIKE {ph})",
+                (CATEGORIA_CAMBIO, CATEGORIA_CAMBIO, f"%/{CAMBIO_PAYPAL}"))
 
 
 def valuta(conn, dialect: str, *, oggi: date, fonti: Optional[Sequence[str]] = None,
@@ -272,6 +324,7 @@ def valuta(conn, dialect: str, *, oggi: date, fonti: Optional[Sequence[str]] = N
     fresche = freschezza_fonti(cur, dialect, fonti)
     conv = Convertitore.da_db(conn, EUR)
     esiti = abbina(movimenti, righe, oggi=oggi, fonti=fonti, freschezza=fresche,
+                   saldi=_saldi(cur),
                    a_eur=lambda importo, val, d: conv.converti(importo, val, d), **kw)
     return movimenti, esiti
 
@@ -288,6 +341,7 @@ def passo(conn, dialect: str, *, oggi: Optional[date] = None,
         ev = _applica(cur, dialect, e, adesso)
         if ev:
             eventi[ev] += 1
+    _categoria_dei_cambi(cur, dialect)
     conn.commit()
     cur.execute("SELECT stato, count(*) FROM paypal_movimenti GROUP BY stato")
     per_stato = {s: int(n) for s, n in cur.fetchall()}
@@ -299,27 +353,54 @@ def passo(conn, dialect: str, *, oggi: Optional[date] = None,
     }
 
 
+def _correggi_importo(cur, dialect: str, tx_id: int, mov_id: int,
+                      gemella_tx_id: Optional[int]) -> None:
+    """Porta una riga già promossa alla parte uscita dal saldo (senza gemella: all'importo
+    intero); categorie e testi restano."""
+    ph = _placeholder(dialect)
+    cur.execute(f"SELECT amount, currency FROM paypal_movimenti WHERE id = {ph}", (mov_id,))
+    intero, valuta = cur.fetchone()
+    parte = None if gemella_tx_id is None else _importo_gemella(cur, dialect, gemella_tx_id,
+                                                                float(intero), valuta)
+    nuovo = quota_saldo(float(intero), parte)
+    cur.execute(f"SELECT amount, amount_base FROM transactions WHERE id = {ph}", (tx_id,))
+    vecchio, base = cur.fetchone()
+    base = None if base is None else round(float(base) * nuovo / float(vecchio), 4)
+    cur.execute(f"UPDATE transactions SET amount = {ph}, amount_base = {ph} WHERE id = {ph}",
+                (Decimal(str(nuovo)), None if base is None else Decimal(str(base)), tx_id))
+    logger.info("PayPal: transactions.id=%s da %s a %s.", tx_id, vecchio, nuovo)
+
+
 def marca(conn, dialect: str, raw_ref: str, nuovo: str, *, conferma: bool,
           gemella_tx_id: Optional[int] = None) -> dict[str, Any]:
     """Correzione manuale dello stato di una riga dell'anticamera.
 
     saldo -> carta: cancella la riga promossa da transactions (backup nel log, conferma
     obbligatoria). carta|in_attesa -> saldo: la promuove. in_attesa -> carta: la chiude.
+    -> saldo con una gemella: pagamento misto, in transactions resta solo la parte uscita dal
+    saldo; vale anche per una riga già `saldo` (l'importo si corregge, conferma obbligatoria).
+    Su una riga mista, `saldo` senza gemella riporta l'importo intero (stessa conferma).
     """
     if nuovo not in (CARTA, SALDO):
         raise ValueError(f"stato non ammesso: {nuovo!r} (carta|saldo)")
     ph = _placeholder(dialect)
     cur = conn.cursor()
-    cur.execute(f"SELECT id, stato, promossa_tx_id FROM paypal_movimenti WHERE raw_ref = {ph}",
+    cur.execute(f"SELECT id, stato, promossa_tx_id, gemella_tx_id FROM paypal_movimenti WHERE raw_ref = {ph}",
                 (raw_ref,))
     r = cur.fetchone()
     if r is None:
         raise LookupError(f"raw_ref non trovato nell'anticamera PayPal: {raw_ref}")
     mov_id, stato, promossa = int(r[0]), r[1], r[2]
+    era_mista = stato == SALDO and r[3] is not None
     adesso = _adesso()
     esito: dict[str, Any] = {"raw_ref": raw_ref, "da": stato, "a": nuovo, "cancellata": None}
-    if stato == nuovo:
+    if stato == nuovo and (nuovo == CARTA or (gemella_tx_id is None and not era_mista)):
         return esito
+    if nuovo == SALDO and gemella_tx_id is not None:
+        cur.execute(f"SELECT count(*) FROM paypal_movimenti WHERE gemella_tx_id = {ph} "
+                    f"AND id <> {ph}", (gemella_tx_id, mov_id))
+        if cur.fetchone()[0]:
+            raise ValueError(f"la riga {gemella_tx_id} è già la gemella di un altro movimento")
     if nuovo == CARTA:
         if promossa is not None:
             if not conferma:
@@ -345,12 +426,18 @@ def marca(conn, dialect: str, raw_ref: str, nuovo: str, *, conferma: bool,
             f"segnalazione_tx_id = NULL WHERE id = {ph}",
             (gemella_tx_id, adesso, mov_id))
     else:
-        tx_id = _promuovi(cur, dialect, mov_id)
+        if promossa is not None and not conferma:
+            raise ConfermaMancante(
+                f"{raw_ref} è in transactions (id {promossa}): il suo importo CAMBIA. "
+                "Rilancia con --si per confermare.")
+        tx_id = _promuovi(cur, dialect, mov_id, gemella_tx_id)
+        if promossa is not None:
+            _correggi_importo(cur, dialect, tx_id, mov_id, gemella_tx_id)
         cur.execute(
             f"UPDATE paypal_movimenti SET stato = '{SALDO}', metodo = '{METODO_MANUALE}', "
-            f"gemella_tx_id = NULL, promossa_tx_id = {ph}, valutata_il = {ph}, "
+            f"gemella_tx_id = {ph}, promossa_tx_id = {ph}, valutata_il = {ph}, "
             f"segnalazione = NULL, segnalazione_tx_id = NULL WHERE id = {ph}",
-            (tx_id, adesso, mov_id))
+            (gemella_tx_id, tx_id, adesso, mov_id))
         esito["promossa_tx_id"] = tx_id
     conn.commit()
     logger.info("PayPal %s: %s -> %s (manuale).", raw_ref, stato, nuovo)
@@ -402,8 +489,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     m = sub.add_parser("marca", help="correzione manuale: carta|saldo")
     m.add_argument("raw_ref")
     m.add_argument("stato", choices=(CARTA, SALDO))
-    m.add_argument("--gemella", type=int, default=None, help="transactions.id della gemella")
-    m.add_argument("--si", action="store_true", help="conferma la cancellazione (saldo->carta)")
+    m.add_argument("--gemella", type=int, default=None, help="transactions.id della riga bancaria; con `saldo`, pagamento misto")
+    m.add_argument("--si", action="store_true", help="conferma la cancellazione (saldo->carta) o la correzione (misto)")
     i = sub.add_parser("importa", help="storico iniziale da JSON già salvati (0 chiamate)")
     for nome in ("details", "balances", "transactions"):
         i.add_argument(f"--{nome}", required=True)

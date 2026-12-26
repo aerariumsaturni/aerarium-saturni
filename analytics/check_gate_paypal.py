@@ -7,6 +7,9 @@ indipendente. Gli acquisti pagati con carta non toccano il saldo, quindi
 deve valere, per ogni valuta, al giorno d dell'ultimo saldo:
 
     scarto_solo_saldo(d) = saldo_EB(d) - (apertura + Σ righe `saldo` con data <= d)
+    (di una riga `saldo` con una gemella bancaria, pagamento misto, conta solo la parte uscita
+    dal saldo: importo - importo della gemella)
+
     scarto(d)            = scarto_solo_saldo(d) - Σ S
         con S = il sottoinsieme delle righe `in_attesa` con d0 < data <= d che meglio spiega lo
         scarto (le righe in attesa non sono ancora decise: ognuna può aver toccato il saldo
@@ -18,6 +21,16 @@ il cancello più volte al mese. Ora si giudica se ESISTE un'ipotesi coerente; il
 ipotizzate «dal saldo» si stampa sempre. Ricerca esaustiva limitata a MAX_IN_ATTESA righe
 (2^16 combinazioni); oltre, FAIL esplicito. Le righe in attesa datate <= d0 non entrano nella
 ricerca: compaiono sia nell'apertura sia nei movimenti e si elidono.
+
+CAMBI CON UNA GAMBA SOLA. Quando si cambia una valuta dentro PayPal, Enable Banking può dare solo
+il movimento della valuta che ENTRA: il saldo dell'altra scende senza una riga che lo dica. Per
+i `CURRENCY_TRANSFER` di un'altra valuta senza la gamba opposta in questa (stesso giorno o uno di
+scarto), si guarda il saldo prima e dopo. Se il salto che i movimenti non spiegano vale, in EUR, il
+cambio più un costo fra 0 e TOLLERANZA_CAMBIO, quel salto è la gamba mancante. I cambi vicini si
+giudicano insieme. I movimenti sui due giorni di confine e quelli in attesa possono essere o no
+dentro il salto, e un cambio del gruppo può non toccare questa valuta: fra le ipotesi ammesse
+vale quella che lascia lo scarto più piccolo. Si stampa sempre, col costo. LIMITE DICHIARATO: un errore più piccolo
+di quel margine, negli stessi giorni del cambio, passa per costo del cambio.
 
 APERTURA. d0 = primo saldo registrato del sottoconto (giorno del deploy). Si registra UNA volta
 in `paypal_apertura` (valuta, d0, saldo_d0, importo, calcolata_il) e si stampa sempre: assorbe
@@ -42,13 +55,18 @@ import argparse
 import os
 import sys
 from datetime import date, datetime, timedelta, timezone
+from itertools import combinations, islice, product
 from typing import Any, Optional
 
 from analytics.paypal_abbinamento import (
     MATURAZIONE_GIORNI,
     SEGNALAZIONE_AMBIGUA,
+    TOLLERANZA_CAMBIO,
+    disponibili,
     parametri_da_env,
+    quota_saldo,
 )
+from analytics.valuta import EUR, Convertitore
 from core import clock, jobs
 
 DIALECT_POSTGRES = "postgres"
@@ -59,6 +77,10 @@ ISTITUTO = "PayPal"
 SOGLIA_ASSOLUTA = 1.0       # 1 unità della valuta
 SOGLIA_RELATIVA = 0.005     # 0,5% del saldo
 N_TARDIVE = 5               # ultime gemelle tardive stampate
+CAMBIO_PAYPAL = "%/CURRENCY_TRANSFER"
+MAX_INCERTI = 8             # movimenti che possono essere o no nel salto di un cambio
+ARROTONDAMENTO = 0.005      # un cambio non rende: solo l'arrotondamento e l'ora del fixing
+MAX_COMBINAZIONI = 1000     # ipotesi sui cambi provate insieme alle righe in attesa
 MAX_IN_ATTESA = 16          # righe in attesa ipotizzabili (2^16 combinazioni)
 
 
@@ -79,8 +101,92 @@ def _sottoconti(cur) -> dict[str, list[int]]:
     return out
 
 
+def _cambi(cur, dialect: str) -> list[tuple[int, date, float, str]]:
+    """I cambi dentro PayPal: (conto, giorno, importo, valuta)."""
+    cur.execute("SELECT account_id, date, amount, currency FROM paypal_movimenti "
+                f"WHERE bank_transaction_code LIKE {_ph(dialect)} ORDER BY date, id",
+                (CAMBIO_PAYPAL,))
+    return [(int(c), _d(d), float(a), v.upper()) for c, d, a, v in cur.fetchall()]
+
+
+def _costo(uscita: float, entrata: float) -> Optional[float]:
+    """Quanto e' costato un cambio, sui valori in EUR; None se i due lati non vanno insieme."""
+    if uscita * entrata >= 0:
+        return None
+    # `entrata` e' la riga nota: un cambio non rende, quindi il lato che esce vale di piu'
+    costo = (abs(uscita) - abs(entrata)) / abs(entrata)
+    return costo if -ARROTONDAMENTO <= costo <= TOLLERANZA_CAMBIO else None
+
+
+def _senza_gamba(acc_id: int, valuta: str, cambi: list, a_eur) -> list[tuple[date, float]]:
+    """(giorno, valore in EUR) dei cambi delle altre valute senza la gamba opposta in questa."""
+    altri = [(g, a_eur(a, v, g)) for c, g, a, v in cambi if c != acc_id]
+    altri = [(g, v) for g, v in altri if v is not None]
+    coppie = []
+    proprie = [(g, a_eur(a, valuta, g)) for c, g, a, _ in cambi if c == acc_id]
+    for i, (gp, vp) in enumerate(proprie):
+        for k, (g, v) in enumerate(altri):
+            if vp is None or abs(gp - g) > timedelta(days=1):
+                continue
+            costo = _costo(vp, v) if vp < 0 else _costo(v, vp)
+            if costo is not None:
+                coppie.append((abs(gp - g), abs(costo), i, k))
+    presi_i: set[int] = set()
+    presi_k: set[int] = set()
+    for _, _, i, k in sorted(coppie):
+        if i not in presi_i and k not in presi_k:
+            presi_i.add(i)
+            presi_k.add(k)
+    return [c for k, c in enumerate(altri) if k not in presi_k]
+
+
+def _gambe_mancanti(acc_id: int, valuta: str, cambi: list, saldi: list, movs: list,
+                    a_eur) -> list[list[tuple[date, float, float]]]:
+    """Per ogni gruppo di cambi vicini, le ipotesi (giorno, importo, costo) sulla gamba in
+    `valuta` che Enable Banking non ha dato. Sceglie il chiamante."""
+    gruppi: list[dict] = []
+    for giorno, valore in _senza_gamba(acc_id, valuta, cambi, a_eur):
+        prima = [s for s in saldi if s[0] < giorno]
+        dopo = [s for s in saldi if s[0] > giorno]
+        if not prima or not dopo:
+            continue
+        if gruppi and giorno <= gruppi[-1]["dopo"][0]:
+            gruppi[-1].update(giorno=giorno, dopo=dopo[0])
+            gruppi[-1]["valori"].append(valore)
+        else:
+            gruppi.append({"giorno": giorno, "prima": prima[-1], "dopo": dopo[0],
+                           "valori": [valore]})
+
+    trovate = []
+    for gr in gruppi:
+        (g0, s0), (g1, s1) = gr["prima"], gr["dopo"]
+        certi = sum(m[1] for m in movs if m[2] == "saldo" and g0 < m[0] < g1)
+        incerti = [m[1] for m in movs if (m[2] == "saldo" and m[0] in (g0, g1))
+                   or (m[2] == "in_attesa" and g0 <= m[0] <= g1)]
+        if len(incerti) > MAX_INCERTI or len(gr["valori"]) > MAX_INCERTI:
+            continue
+        # non tutti i cambi del gruppo toccano per forza questa valuta
+        valori = {round(v, 4) for v in _somme(gr["valori"]) if v}
+        ipotesi: dict[float, tuple[date, float, float]] = {}
+        for scelti in _somme(incerti):
+            salto = round(s1 - s0 - certi - scelti, 2)
+            uscita = a_eur(salto, valuta, gr["giorno"])
+            costi = [c for v in valori if uscita is not None
+                     and (c := _costo(uscita, v)) is not None]
+            if costi:
+                ipotesi[salto] = (gr["giorno"], salto, min(costi, key=abs))
+        if ipotesi:
+            trovate.append(list(ipotesi.values()))
+    return trovate
+
+
+def _somme(importi: list[float]) -> set[float]:
+    """Le somme di tutti i sottoinsiemi, anche quello vuoto."""
+    return {round(sum(c), 4) for n in range(len(importi) + 1) for c in combinations(importi, n)}
+
+
 def _valuta_una(conn, dialect: str, valuta: str, acc_id: int, oggi: date,
-                maturazione_giorni: int) -> Optional[dict]:
+                maturazione_giorni: int, a_eur) -> Optional[dict]:
     ph = _ph(dialect)
     cur = conn.cursor()
     cur.execute(f"SELECT as_of_date, balance FROM balances WHERE account_id = {ph} "
@@ -89,9 +195,12 @@ def _valuta_una(conn, dialect: str, valuta: str, acc_id: int, oggi: date,
     saldi = [s for s in saldi if s[0] <= oggi]
     if not saldi:
         return None
-    cur.execute(f"SELECT date, amount, stato, segnalazione, raw_ref, segnalazione_tx_id "
-                f"FROM paypal_movimenti WHERE account_id = {ph}", (acc_id,))
-    movs = [(_d(d), float(a), s, seg, ref, tx) for d, a, s, seg, ref, tx in cur.fetchall()]
+    cur.execute("SELECT m.date, m.amount, m.stato, m.segnalazione, m.raw_ref, "
+                "m.segnalazione_tx_id, t.amount FROM paypal_movimenti m LEFT JOIN transactions t "
+                f"ON t.id = m.gemella_tx_id AND m.stato = 'saldo' WHERE m.account_id = {ph}",
+                (acc_id,))
+    movs = [(_d(d), quota_saldo(float(a), float(g)) if g is not None else float(a), s, seg, ref, tx)
+            for d, a, s, seg, ref, tx, g in cur.fetchall()]
 
     def movimenti_saldo(fino: date) -> float:
         return sum(a for d, a, s, *_ in movs if d <= fino and s == "saldo")
@@ -116,12 +225,21 @@ def _valuta_una(conn, dialect: str, valuta: str, acc_id: int, oggi: date,
     giorno, saldo = saldi[-1]
     scarto_solo_saldo = saldo - (apertura + movimenti_saldo(giorno))
     soglia = max(SOGLIA_ASSOLUTA, SOGLIA_RELATIVA * abs(saldo))
-    in_attesa = [m[1] for m in movs if m[2] == "in_attesa" and d0 < m[0] <= giorno]
+    # un'uscita in attesa più grande del saldo può essere un pagamento misto: dal saldo solo quello
+    in_attesa = [(m[1], *(-s for s in disponibili(m[1], m[0], saldi) if m[1] < 0))
+                 for m in movs if m[2] == "in_attesa" and d0 < m[0] <= giorno]
     troppe = len(in_attesa) > MAX_IN_ATTESA
-    if troppe:
-        scarto, n_ipotizzate = scarto_solo_saldo, 0
-    else:
-        scarto, n_ipotizzate = miglior_ipotesi(scarto_solo_saldo, in_attesa)
+    gruppi = [g for g in _gambe_mancanti(acc_id, valuta, _cambi(cur, dialect), saldi, movs, a_eur)
+              if d0 < g[0][0] <= giorno]
+    # fra le ipotesi ammesse vale quella che lascia lo scarto piu' piccolo
+    gambe: list = []
+    scarto, n_ipotizzate = scarto_solo_saldo, 0
+    for scelta in islice(product(*gruppi), MAX_COMBINAZIONI):
+        residuo = scarto_solo_saldo - sum(gamba[1] for gamba in scelta)
+        r, n = (residuo, 0) if troppe else miglior_ipotesi(residuo, in_attesa)
+        if not gambe or round(abs(r), 2) < round(abs(scarto), 2):
+            scarto, n_ipotizzate, gambe = r, n, list(scelta)
+    scarto_solo_saldo -= sum(gamba[1] for gamba in gambe)
     limite = oggi - timedelta(days=maturazione_giorni)
     ambigue = [m for m in movs if m[2] == "in_attesa" and m[3] == SEGNALAZIONE_AMBIGUA
                and m[0] <= limite]
@@ -137,26 +255,29 @@ def _valuta_una(conn, dialect: str, valuta: str, acc_id: int, oggi: date,
         "scarto_solo_saldo": scarto_solo_saldo, "soglia": soglia,
         "n_in_attesa_considerate": len(in_attesa), "n_ipotizzate_saldo": n_ipotizzate,
         "troppe_in_attesa": troppe,
+        "gambe_mancanti": gambe,
         "per_stato": per_stato, "ambigue_scadute": len(ambigue),
         "gemelle_tardive": [(m[4], m[5]) for m in tardive[-N_TARDIVE:]],
         "ok": (not troppe) and abs(scarto) <= soglia and not ambigue,
     }
 
 
-def miglior_ipotesi(scarto: float, importi: list[float]) -> tuple[float, int]:
+def miglior_ipotesi(scarto: float, importi: list) -> tuple[float, int]:
     """(scarto residuo minimo, numero di righe ipotizzate «dal saldo»).
 
     Ricerca esaustiva sui sottoinsiemi di `importi` (al centesimo): il residuo è
-    `scarto - Σ sottoinsieme`; a parità di residuo vince il sottoinsieme più piccolo.
+    `scarto - Σ sottoinsieme`; una riga con più importi possibili (tupla) ne usa al massimo
+    uno; a parità di residuo vince il sottoinsieme più piccolo.
     """
     obiettivo = round(scarto * 100)
     somme: dict[int, int] = {0: 0}          # somma in centesimi -> minimo numero di righe
     for a in importi:
-        c = round(a * 100)
-        for somma, n in list(somme.items()):
-            nuova = somma + c
-            if nuova not in somme or somme[nuova] > n + 1:
-                somme[nuova] = n + 1
+        prima = list(somme.items())
+        for c in {round(x * 100) for x in (a if isinstance(a, tuple) else (a,))}:
+            for somma, n in prima:
+                nuova = somma + c
+                if nuova not in somme or somme[nuova] > n + 1:
+                    somme[nuova] = n + 1
     somma, n = min(somme.items(), key=lambda kv: (abs(obiettivo - kv[0]), kv[1]))
     return (obiettivo - somma) / 100, n
 
@@ -167,6 +288,7 @@ def evaluate(conn, dialect: str = DIALECT_POSTGRES, *, oggi: Optional[date] = No
     oggi = oggi or clock.today()
     if maturazione_giorni is None:   # stessa maturazione del passo (env PAYPAL_MATURAZIONE_GIORNI)
         maturazione_giorni = parametri_da_env().get("maturazione_giorni", MATURAZIONE_GIORNI)
+    conv = Convertitore.da_db(conn, EUR)
     esiti = []
     for valuta, conti in sorted(_sottoconti(conn.cursor()).items()):
         if len(conti) > 1:
@@ -174,7 +296,7 @@ def evaluate(conn, dialect: str = DIALECT_POSTGRES, *, oggi: Optional[date] = No
                           f"{len(conti)} sottoconti PayPal in {valuta}: caso non previsto "
                           "(il cancello assume un solo conto PayPal)"})
             continue
-        e = _valuta_una(conn, dialect, valuta, conti[0], oggi, maturazione_giorni)
+        e = _valuta_una(conn, dialect, valuta, conti[0], oggi, maturazione_giorni, conv.converti)
         if e is not None:
             esiti.append(e)
     return esiti
@@ -196,6 +318,9 @@ def format_report(e: dict) -> str:
         f"{e['n_ipotizzate_saldo']} su {e['n_in_attesa_considerate']}",
         "  righe: " + ", ".join(f"{k}={n}" for k, n in sorted(e["per_stato"].items())),
     ]
+    for giorno, importo, costo in e["gambe_mancanti"]:
+        righe.append(f"  cambio del {giorno}: {importo:+.2f} {v} senza movimento, ricavato dal "
+                     f"salto del saldo (costo {costo:.1%} sul fixing BCE)")
     if e["troppe_in_attesa"]:
         righe.append(f"  ⚠ troppe righe in attesa ({e['n_in_attesa_considerate']} > "
                      f"{MAX_IN_ATTESA}): nessuna ipotesi provata. L'ingest gira? Le banche sono "
