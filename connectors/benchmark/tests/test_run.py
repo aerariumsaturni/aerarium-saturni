@@ -1,12 +1,10 @@
-"""Test di run.import_benchmarks: incrementale, isolamento per indice,
-fallimento RUMOROSO.
+"""Test di run.import_benchmarks: incrementale, isolamento per fondo, fallimento RUMOROSO.
 
-- Primo run: storico dal 2023-01-01 in UNA richiesta per indice.
-- Run successivi: si chiede solo dall'ultima data in tabella meno un piccolo
-  overlap (livelli rettificati dalla fonte vengono ri-scritti in place).
-- Un indice che fallisce non blocca l'altro, ma il run esce != 0: l'endpoint non
-  è documentato e un cambio di forma deve vedersi (job rosso), non passare in
-  silenzio.
+- Primo run: storico dal 2023-01-01, UNA richiesta per fondo.
+- Run successivi: si scrive solo dall'ultima data in tabella meno un piccolo overlap (le quote
+  rettificate dalla fonte vengono riscritte in place).
+- Un fondo che fallisce non blocca l'altro, ma il run esce != 0: un cambio di forma del file
+  deve vedersi (job rosso), non passare in silenzio.
 Nessuna rete: transport finto. DB: sqlite in-memory.
 """
 
@@ -16,7 +14,6 @@ import sqlite3
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
 
 import pytest
 
@@ -27,17 +24,19 @@ from connectors.benchmark.config import (
     BenchmarkSpec,
 )
 from connectors.benchmark.run import exit_code_from_results, import_benchmarks
-from connectors.benchmark.tests.conftest import make_msci_json
+from connectors.benchmark.tests.conftest import make_xlsx
 
 SCHEMA_SQLITE = Path(__file__).resolve().parent / "schema_sqlite.sql"
 
 sqlite3.register_adapter(Decimal, str)
 
 _BENCH = (
-    BenchmarkSpec(symbol="AAA", index_code="111111", label="Alpha", key="AAA"),
-    BenchmarkSpec(symbol="BBB", index_code="222222", label="Beta", key="BBB"),
+    BenchmarkSpec(symbol="AAA", ticker="aaa-gy", isin="IE00TEST0001", label="Alpha", key="AAA"),
+    BenchmarkSpec(symbol="BBB", ticker="bbb-gy", isin="IE00TEST0002", label="Beta", key="BBB"),
 )
-_TODAY = date(2026, 9, 28)
+_ISIN = {"aaa": "IE00TEST0001", "bbb": "IE00TEST0002"}
+_QUOTE = [("25-Sep-2026", 101.0), ("24-Sep-2026", 100.0), ("01-Jun-2026", 90.0),
+          ("30-Dec-2022", 50.0)]
 
 
 @pytest.fixture()
@@ -48,40 +47,43 @@ def conn():
     c.close()
 
 
-def _q(url: str) -> dict[str, str]:
-    return {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
+def _fondo(url: str) -> str:
+    return url.rsplit("-", 2)[1]
 
 
-def _ok_transport(calls: list[str]):
-    def transport(url: str) -> str:
+def _ok_transport(calls: list[str], quote=_QUOTE):
+    def transport(url: str) -> bytes:
         calls.append(url)
-        return make_msci_json([(20260924, 100.0), (20260925, 101.0)],
-                              code=_q(url)["index_codes"])
+        return make_xlsx(quote, isin=_ISIN[_fondo(url)])
     return transport
 
 
-def _run(conn, transport, **kw):
-    return import_benchmarks(
-        conn, dialect="sqlite", transport=transport, benchmarks=_BENCH,
-        today=_TODAY, sleep=lambda s: None, **kw,
-    )
+def _run(conn, transport):
+    return import_benchmarks(conn, dialect="sqlite", transport=transport, benchmarks=_BENCH,
+                             sleep=lambda s: None)
 
 
-def _count(conn) -> int:
-    return conn.execute("SELECT COUNT(*) FROM benchmark_prices").fetchone()[0]
+def _righe(conn, symbol: str) -> dict[str, float]:
+    return {d: float(c) for d, c in conn.execute(
+        "SELECT date, close FROM benchmark_prices WHERE symbol = ? ORDER BY date", (symbol,))}
 
 
 # --- config del prodotto -------------------------------------------
 
-def test_benchmarks_are_the_two_msci_indexes():
-    assert [(b.index_code, b.symbol) for b in BENCHMARKS] == [
-        ("892400", "MSCI_ACWI_NR_EUR"),
-        ("984000", "MSCI_USA_NR_EUR"),
+def test_i_fondi_del_prodotto():
+    assert [(b.symbol, b.ticker, b.isin, b.currency) for b in BENCHMARKS] == [
+        ("SPYY", "spyy-gy", "IE00B44Z5B48", "USD"),
+        ("SPYL", "spyl-gy", "IE000XZSV718", "USD"),
     ]
-    assert [b.label for b in BENCHMARKS] == [
-        "MSCI ACWI Net Return EUR",
-        "MSCI USA Net Return EUR",
-    ]
+
+
+def test_le_liste_duplicate_sono_allineate():
+    """L'API e il report tengono una copia dell'elenco (vedi config.py)."""
+    from analytics.monthly_report import _BENCHMARK_SYMBOLS
+    from api.queries import _BENCHMARK_SERIES
+    assert list(_BENCHMARK_SYMBOLS) == [b.symbol for b in BENCHMARKS]
+    assert [(s["symbol"], s["key"], s["label"]) for s in _BENCHMARK_SERIES] == [
+        (b.symbol, b.key, b.label) for b in BENCHMARKS]
 
 
 def test_default_start_is_2023():
@@ -90,87 +92,54 @@ def test_default_start_is_2023():
 
 # --- incrementale --------------------------------------------------------------
 
-def test_first_run_downloads_history_one_request_per_index(conn):
+def test_primo_run_storico_una_richiesta_per_fondo(conn):
     calls: list[str] = []
     results = _run(conn, _ok_transport(calls))
-    assert len(calls) == 2  # UNA richiesta per indice, mai multi-codice
-    assert [_q(u)["index_codes"] for u in calls] == ["111111", "222222"]
-    for u in calls:
-        assert _q(u)["start_date"] == "20230101"
-        assert _q(u)["end_date"] == "20260928"
-    assert results["AAA"] == {"ok": True, "rows": 2}
-    assert _count(conn) == 4
+    assert [_fondo(u) for u in calls] == ["aaa", "bbb"]
+    assert results["AAA"] == {"ok": True, "rows": 3}
+    assert list(_righe(conn, "AAA")) == ["2026-06-01", "2026-09-24", "2026-09-25"]  # non il 2022
     assert exit_code_from_results(results) == 0
 
 
-def test_next_run_is_incremental_with_overlap(conn):
-    _run(conn, _ok_transport([]))  # ultima data in tabella: 2026-09-25
-    calls: list[str] = []
-    _run(conn, _ok_transport(calls))
-    atteso = date.fromordinal(date(2026, 9, 25).toordinal() - OVERLAP_DAYS)
+def test_run_successivo_scrive_solo_la_coda(conn):
+    _run(conn, _ok_transport([]))
     assert 1 <= OVERLAP_DAYS <= 10
-    for u in calls:
-        assert _q(u)["start_date"] == atteso.strftime("%Y%m%d")
-    assert _count(conn) == 4  # idempotente: nessun duplicato
+    nuove = [("28-Sep-2026", 103.0), ("25-Sep-2026", 101.5), ("01-Jun-2026", 1.0)]
+    results = _run(conn, _ok_transport([], nuove))
+    assert results["AAA"] == {"ok": True, "rows": 2}
+    assert _righe(conn, "AAA") == {"2026-06-01": 90.0, "2026-09-24": 100.0,
+                                   "2026-09-25": 101.5, "2026-09-28": 103.0}
 
 
-def test_incremental_start_is_per_index(conn):
-    conn.execute(
-        "INSERT INTO benchmark_prices (symbol, date, close, currency, source) "
-        "VALUES ('AAA', '2026-09-20', 99.0, 'EUR', 'msci')"
-    )
+def test_finestra_per_fondo(conn):
+    conn.execute("INSERT INTO benchmark_prices (symbol, date, close, currency, source) "
+                 "VALUES ('AAA', '2026-09-20', 99.0, 'USD', 'ssga')")
     conn.commit()
-    calls: list[str] = []
-    _run(conn, _ok_transport(calls))
-    starts = {_q(u)["index_codes"]: _q(u)["start_date"] for u in calls}
-    assert starts["222222"] == "20230101"  # BBB mai scaricato
-    assert starts["111111"] != "20230101"  # AAA solo la coda
+    results = _run(conn, _ok_transport([]))
+    assert results["AAA"]["rows"] == 2      # AAA solo la coda
+    assert results["BBB"]["rows"] == 3      # BBB mai scaricato
 
 
 # --- isolamento e fallimento rumoroso -----------------------------------------
 
-def test_one_index_fails_other_written_but_exit_nonzero(conn, caplog):
-    def transport(url: str) -> str:
-        if "222222" in url:
+def test_un_fondo_fallisce_l_altro_si_scrive_ma_exit_nonzero(conn, caplog):
+    def transport(url: str) -> bytes:
+        if "bbb" in url:
             raise ConnectionError("HTTP 503")
-        return make_msci_json([(20260925, 101.0)], code=_q(url)["index_codes"])
+        return make_xlsx(_QUOTE, isin=_ISIN["aaa"])
 
     with caplog.at_level("ERROR"):
         results = _run(conn, transport)
-    assert results["AAA"]["ok"] is True
-    assert results["BBB"]["ok"] is False
-    assert _count(conn) == 1
+    assert results["AAA"]["ok"] is True and results["BBB"]["ok"] is False
+    assert len(_righe(conn, "AAA")) == 3 and not _righe(conn, "BBB")
     assert any("BBB" in r.message for r in caplog.records)
     assert exit_code_from_results(results) != 0
 
 
-def test_shape_change_is_a_failure(conn, caplog):
-    def transport(url: str) -> str:
-        return '{"data": {"levels": []}}'
-
+def test_un_file_di_un_altro_fondo_non_si_scrive(conn, caplog):
     with caplog.at_level("ERROR"):
-        results = _run(conn, transport)
+        results = _run(conn, lambda url: make_xlsx(_QUOTE, isin="IE00TEST0009"))
     assert not any(r["ok"] for r in results.values())
-    assert _count(conn) == 0
-    assert any("forma" in r.message.lower() for r in caplog.records)
+    assert not _righe(conn, "AAA") and not _righe(conn, "BBB")
+    assert any("forma" in r.message for r in caplog.records)
     assert exit_code_from_results(results) != 0
-
-
-def test_empty_response_is_a_failure(conn):
-    results = _run(conn, lambda url: make_msci_json([], code=_q(url)["index_codes"]))
-    assert not any(r["ok"] for r in results.values())
-    assert exit_code_from_results(results) != 0
-
-
-def test_no_yahoo_anywhere_in_connector():
-    """Nessuna chiamata a Yahoo. Il connettore non la nomina più come URL."""
-    pkg = Path(__file__).resolve().parents[1]
-    for f in pkg.glob("*.py"):
-        assert "yahoo.com" not in f.read_text(encoding="utf-8").lower(), f
-
-
-def test_wrong_index_in_response_is_a_failure(conn):
-    """Se la fonte risponde con un indice diverso da quello chiesto, niente scrittura."""
-    results = _run(conn, lambda url: make_msci_json([(20260925, 1.0)], code="990100"))
-    assert not any(r["ok"] for r in results.values())
-    assert _count(conn) == 0

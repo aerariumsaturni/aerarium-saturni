@@ -131,17 +131,17 @@ def build_conn() -> sqlite3.Connection:
             "VALUES (?, ?, 0, ?, 'EUR')", (d.isoformat(), v, v),
         )
 
-    # --- benchmark MSCI (EUR) ------------------------------------------------------
+    # --- benchmark (quote in EUR) ------------------------------------------------------
     for d in giorni_lavorativi(PRIMO, ULTIMO_NAV):
         i = (d - PRIMO).days
         c.execute(
             "INSERT INTO benchmark_prices (symbol, date, close, currency, source) "
-            "VALUES ('MSCI_ACWI_NR_EUR', ?, ?, 'EUR', 'msci')",
+            "VALUES ('SPYY', ?, ?, 'EUR', 'ssga')",
             (d.isoformat(), 300.0 + 0.3 * i + (i % 4)),
         )
         c.execute(
             "INSERT INTO benchmark_prices (symbol, date, close, currency, source) "
-            "VALUES ('MSCI_USA_NR_EUR', ?, ?, 'EUR', 'msci')",
+            "VALUES ('SPYL', ?, ?, 'EUR', 'ssga')",
             (d.isoformat(), 9000.0 + 5.0 * i - 3.0 * (i % 6)),
         )
 

@@ -20,7 +20,7 @@
   "factpack.months_range": "da {first} a {last} ({count} mesi)",
   "factpack.note.balance_stale": "Saldo {bank} fermo al {date}: {days} giorni prima della fine del mese.",
   "factpack.note.balances_no_eur": "Saldi bancari senza controvalore EUR esclusi (valute: {currencies}).",
-  "factpack.note.benchmarks_missing": "Benchmark non calcolabili per {symbols}: prezzi assenti in benchmark_prices sul periodo (import MSCI, non ancora eseguito o fermo).",
+  "factpack.note.benchmarks_missing": "Benchmark non calcolabili per {symbols}: prezzi assenti in benchmark_prices sul periodo (import delle quote dei fondi, non ancora eseguito o fermo).",
   "factpack.note.dividends_no_eur": "{count} movimenti dividendi senza controvalore EUR esclusi (cambio non disponibile alla data).",
   "factpack.note.month_before_coverage": "Il mese {month} precede la copertura bancaria piena ({since}): entrate e uscite bancarie probabilmente sottostimate.",
   "factpack.note.movements_no_eur": "Movimenti bancari senza controvalore EUR esclusi dalle metriche (valute: {currencies}).",

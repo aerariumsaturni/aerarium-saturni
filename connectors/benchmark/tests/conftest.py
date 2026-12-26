@@ -1,46 +1,39 @@
-"""Fixture per i test del connettore benchmark (endpoint MSCI).
+"""Fixture per i test del connettore benchmark (file delle quote di un ETF).
 
-I test NON toccano mai la rete: il transport è un callable finto. I payload sono
-costruiti con la STESSA struttura della risposta di
-`getLevelDataForGraph`:
-
-    {"msci_index_code": "892400", "index_variant_type": "NETR",
-     "ISO_currency_symbol": "EUR",
-     "indexes": {"INDEX_LEVELS": [{"level_eod": 525.0806, "calc_date": 20260925}, ...]}}
-
-(nessun dato MSCI è salvato nel repo: i payload qui sono sintetici con la stessa forma.)
+I test NON toccano mai la rete: il transport è un callable finto. `make_xlsx` costruisce un file
+con la STESSA struttura di quello vero (testi in sharedStrings, un foglio, righe d'intestazione,
+quote dalla più recente, testo legale in fondo) e contenuti INVENTATI.
 """
 
 from __future__ import annotations
 
-import json
+import io
+import zipfile
+from xml.sax.saxutils import escape
+
+_NS = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
 
 
-def make_msci_json(
-    levels: list[tuple[int, float]] | None = None,
-    *,
-    code: str | None = "892400",
-    variant: str | None = "NETR",
-    currency: str | None = "EUR",
-    **extra,
-) -> str:
-    """Payload MSCI sintetico: `levels` = [(calc_date AAAAMMGG, level_eod), ...].
+def make_xlsx(quote: list[tuple[str, object]], *, isin: str = "IE00TEST0001",
+              currency: str = "USD", header: tuple[str, str] = ("Date", "NAV")) -> bytes:
+    """`quote` = [("24-Dec-2026", 123.45), ...]. Un valore str diventa una cella di testo."""
+    testi: list[str] = []
 
-    code/variant/currency = metadati di testa (None -> chiave ASSENTE).
-    `extra` aggiunge chiavi accanto a INDEX_LEVELS (tollerate dal parser).
-    """
-    levels = levels or []
-    indexes = {
-        "INDEX_LEVELS": [
-            {"level_eod": lvl, "calc_date": d} for d, lvl in levels
-        ],
-        **extra,
-    }
-    head: dict = {}
-    if code is not None:
-        head["msci_index_code"] = code
-    if variant is not None:
-        head["index_variant_type"] = variant
-    if currency is not None:
-        head["ISO_currency_symbol"] = currency
-    return json.dumps({**head, "indexes": indexes})
+    def cella(rif: str, v: object) -> str:
+        if isinstance(v, str):
+            testi.append(v)
+            return f'<c r="{rif}" t="s"><v>{len(testi) - 1}</v></c>'
+        return f'<c r="{rif}" t="n"><v>{v}</v></c>'
+
+    righe = [("Fund Name:", "Fondo Finto"), ("ISIN:", isin), ("Report Date:", "25-Dec-2026"),
+             ("NAV Currency:", currency), (), header, *quote, (), ("Testo legale finto.",)]
+    xml = "".join(
+        f'<row r="{n}">' + "".join(cella(f"{'AB'[i]}{n}", v) for i, v in enumerate(riga)) + "</row>"
+        for n, riga in enumerate(righe, 1))
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("xl/worksheets/sheet1.xml",
+                   f"<worksheet {_NS}><sheetData>{xml}</sheetData></worksheet>")
+        z.writestr("xl/sharedStrings.xml", f"<sst {_NS}>" + "".join(
+            f"<si><t>{escape(t)}</t></si>" for t in testi) + "</sst>")
+    return out.getvalue()

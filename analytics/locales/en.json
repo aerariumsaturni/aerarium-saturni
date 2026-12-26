@@ -20,7 +20,7 @@
   "factpack.months_range": "from {first} to {last} ({count} months)",
   "factpack.note.balance_stale": "Balance {bank} stuck at {date}: {days} days before the end of the month.",
   "factpack.note.balances_no_eur": "Bank balances without an EUR value left out (currencies: {currencies}).",
-  "factpack.note.benchmarks_missing": "Benchmarks cannot be computed for {symbols}: no prices in benchmark_prices for the period (MSCI import not run yet or stopped).",
+  "factpack.note.benchmarks_missing": "Benchmarks cannot be computed for {symbols}: no prices in benchmark_prices for the period (fund import not run yet or stopped).",
   "factpack.note.dividends_no_eur": "{count} dividend movements without an EUR value left out (no exchange rate on that date).",
   "factpack.note.month_before_coverage": "The month {month} is before full bank coverage ({since}): bank income and spending are probably understated.",
   "factpack.note.movements_no_eur": "Bank movements without an EUR value left out of the metrics (currencies: {currencies}).",

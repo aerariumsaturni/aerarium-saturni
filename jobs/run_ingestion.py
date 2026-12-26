@@ -7,7 +7,7 @@ come sottoprocessi (`python -m connectors.X.run`). Ordine e accensione dei conne
 vengono dal registro dei provider (core/providers.py, `PROVIDER_<ID>_ENABLED`). L'ordine NON e' arbitrario:
 `ecb` per primo popola `fx_rates`, da cui dipende la valorizzazione in EUR base
 dei saldi/movimenti non-EUR scritti da `enablebanking`. I benchmark
-(indici MSCI) arrivano gia' in EUR.
+(quote di ETF in USD) si convertono in lettura con gli stessi cambi.
 
 Comportamento:
 - logga inizio/fine/esito di ciascun connettore su stdout con timestamp;
@@ -38,7 +38,7 @@ from pathlib import Path
 from typing import Optional
 
 # Ordine: ecb prima (popola fx_rates), poi ibkr, poi enablebanking (usa i tassi), poi
-# alpiancsv, poi i passi `paypal` e `categorie`, poi benchmark (indici MSCI gia' in EUR).
+# alpiancsv, poi i passi `paypal` e `categorie`, poi benchmark (quote di ETF).
 # I connettori sono PROVIDER (core/providers.py): ordine e accensione vengono dal registro
 # (`ingest_order`, `PROVIDER_<ID>_ENABLED`), cosi' aggiungere una fonte non tocca questo file.
 # I passi qui sotto NON sono provider ma tappe della pipeline, con una posizione fissa

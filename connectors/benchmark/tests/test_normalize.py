@@ -1,8 +1,7 @@
-"""Test di normalize(): JSON MSCI -> righe benchmark_prices.
+"""Test di normalize(): file Excel delle quote -> righe benchmark_prices.
 
-L'endpoint NON è documentato: ogni cambio di forma o risposta vuota
-deve far FALLIRE in modo rumoroso (MsciFormatError), mai scrivere righe
-inventate o tacere.
+Il file può cambiare senza preavviso: ogni cambio di forma o file vuoto deve far FALLIRE in
+modo rumoroso (NavFormatError), mai scrivere righe inventate o tacere.
 """
 
 from __future__ import annotations
@@ -12,100 +11,73 @@ from decimal import Decimal
 
 import pytest
 
-from connectors.benchmark.normalize import (
-    SOURCE_MSCI,
-    MsciFormatError,
-    normalize,
-)
-from connectors.benchmark.tests.conftest import make_msci_json
+from connectors.benchmark import normalize as modulo
+from connectors.benchmark.normalize import SOURCE_SSGA, NavFormatError, normalize
+from connectors.benchmark.tests.conftest import make_xlsx
+
+ISIN = "IE00TEST0001"
+QUOTE = [("25-Sep-2026", 525.08), ("24-Sep-2026", 523.5)]
 
 
-def test_normalize_levels_to_rows():
-    body = make_msci_json([(20260924, 523.5), (20260925, 525.08)])
-    data = normalize(body, symbol="MSCI_ACWI_NR_EUR")
-    assert [r.date for r in data.rows] == [date(2026, 9, 24), date(2026, 9, 25)]
-    assert data.rows[-1].close == Decimal("525.08")
-    assert all(r.symbol == "MSCI_ACWI_NR_EUR" for r in data.rows)
-    # livelli già in EUR: nessuna conversione BCE a valle
-    assert all(r.currency == "EUR" for r in data.rows)
-    assert all(r.source == SOURCE_MSCI == "msci" for r in data.rows)
+def _norm(contenuto: bytes, **kw):
+    return normalize(contenuto, symbol="X", isin=ISIN, **kw)
 
 
-def test_normalize_sorts_and_dedups_by_date():
-    body = make_msci_json(
-        [(20260925, 525.08), (20260924, 523.5), (20260925, 525.10)]
-    )
-    data = normalize(body, symbol="X")
-    assert [r.date for r in data.rows] == [date(2026, 9, 24), date(2026, 9, 25)]
-    assert data.rows[-1].close == Decimal("525.10")  # l'ultima vista vince
+def test_quote_in_righe_ordinate_nella_valuta_del_fondo():
+    rows = _norm(make_xlsx(QUOTE)).rows
+    assert [(r.date, r.close) for r in rows] == [
+        (date(2026, 9, 24), Decimal("523.5")), (date(2026, 9, 25), Decimal("525.08"))]
+    assert {(r.symbol, r.currency, r.source) for r in rows} == {("X", "USD", SOURCE_SSGA)}
 
 
-def test_normalize_ignores_extra_keys():
-    body = make_msci_json([(20260925, 525.08)], index_code="892400")
-    assert len(normalize(body, symbol="X").rows) == 1
+def test_si_tiene_solo_la_finestra():
+    rows = _norm(make_xlsx(QUOTE), start=date(2026, 9, 25)).rows
+    assert [r.date for r in rows] == [date(2026, 9, 25)]
 
 
-def test_calc_date_as_string_is_accepted():
-    body = '{"indexes": {"INDEX_LEVELS": [{"level_eod": 1.5, "calc_date": "20260925"}]}}'
-    assert normalize(body, symbol="X").rows[0].date == date(2026, 9, 25)
+def test_un_giorno_senza_quota_si_salta():
+    rows = _norm(make_xlsx([*QUOTE, ("23-Sep-2026", "-")])).rows
+    assert [r.date for r in rows] == [date(2026, 9, 24), date(2026, 9, 25)]
 
 
-@pytest.mark.parametrize(
-    "body",
-    [
-        "non json <html>",
-        "[]",
-        "{}",
-        '{"indexes": null}',
-        '{"indexes": {}}',
-        '{"indexes": {"INDEX_LEVELS": {}}}',
-        '{"indexes": {"INDEX_LEVELS": [{"calc_date": 20260925}]}}',
-        '{"indexes": {"INDEX_LEVELS": [{"level_eod": 1.0}]}}',
-        '{"indexes": {"INDEX_LEVELS": [{"level_eod": "abc", "calc_date": 20260925}]}}',
-        '{"indexes": {"INDEX_LEVELS": [{"level_eod": -3, "calc_date": 20260925}]}}',
-        '{"indexes": {"INDEX_LEVELS": [{"level_eod": 1.0, "calc_date": 2026925}]}}',
-        '{"indexes": {"INDEX_LEVELS": [{"level_eod": 1.0, "calc_date": 20261345}]}}',
-        '{"indexes": {"INDEX_LEVELS": [1, 2]}}',
-    ],
-)
-def test_shape_change_fails_loudly(body):
-    """Qualunque deviazione dalla forma attesa è un errore, non un dato."""
-    with pytest.raises(MsciFormatError):
-        normalize(body, symbol="X")
+def test_nessuna_quota_nella_finestra_fallisce():
+    with pytest.raises(NavFormatError, match="nessuna quota"):
+        _norm(make_xlsx(QUOTE), start=date(2026, 9, 26))
+    with pytest.raises(NavFormatError, match="nessuna quota"):
+        _norm(make_xlsx([]))
 
 
-def test_empty_levels_fail_loudly():
-    """Una risposta ben formata ma VUOTA non è un successo."""
-    with pytest.raises(MsciFormatError) as exc:
-        normalize(make_msci_json([]), symbol="MSCI_USA_NR_EUR")
-    assert "vuot" in str(exc.value).lower()
+@pytest.mark.parametrize("contenuto", [b"", b"<html>Access denied</html>"])
+def test_non_un_file_excel(contenuto):
+    with pytest.raises(NavFormatError, match="forma"):
+        _norm(contenuto)
 
 
-def test_msci_format_error_is_a_value_error():
-    # run.py intercetta ValueError: il nuovo errore deve restarne sottoclasse
-    assert issubclass(MsciFormatError, ValueError)
+def test_fondo_o_valuta_diversi():
+    with pytest.raises(NavFormatError, match="ISIN"):
+        _norm(make_xlsx(QUOTE, isin="IE00TEST0002"))
+    with pytest.raises(NavFormatError, match="NAV Currency"):
+        _norm(make_xlsx(QUOTE, currency="EUR"))
 
 
-# --- identità della serie: la risposta deve essere QUELLA chiesta -------------
-
-def test_identity_matches_request():
-    body = make_msci_json([(20260925, 1.0)], code="984000")
-    rows = normalize(body, symbol="MSCI_USA_NR_EUR", index_code="984000").rows
-    assert len(rows) == 1
+def test_intestazione_cambiata():
+    with pytest.raises(NavFormatError, match="Date"):
+        _norm(make_xlsx(QUOTE, header=("Day", "Price")))
 
 
-@pytest.mark.parametrize(
-    "kw",
-    [
-        {"code": "990100"},     # indice diverso da quello chiesto
-        {"variant": "PRICE"},   # price return invece di net return
-        {"currency": "USD"},    # valuta diversa: i livelli NON sarebbero EUR
-        {"code": None},         # metadato sparito = forma cambiata
-        {"variant": None},
-        {"currency": None},
-    ],
-)
-def test_identity_mismatch_fails_loudly(kw):
-    body = make_msci_json([(20260925, 1.0)], **kw)
-    with pytest.raises(MsciFormatError):
-        normalize(body, symbol="MSCI_ACWI_NR_EUR", index_code="892400")
+@pytest.mark.parametrize("quota", ["n/a", 0, -3.5, "NaN"])
+def test_quota_non_valida(quota):
+    with pytest.raises(NavFormatError, match="quota"):
+        _norm(make_xlsx([("25-Sep-2026", quota)]))
+
+
+@pytest.mark.parametrize("giorno", ["31-Feb-2026", "10-Set-2026"])
+def test_data_non_valida(giorno):
+    with pytest.raises(NavFormatError, match="data"):
+        _norm(make_xlsx([(giorno, 1.0)]))
+
+
+def test_file_enorme_rifiutato(monkeypatch):
+    monkeypatch.setattr(modulo, "MAX_XML_BYTES", 10)
+    with pytest.raises(NavFormatError, match="grande"):
+        _norm(make_xlsx(QUOTE))

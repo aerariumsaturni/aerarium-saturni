@@ -5,8 +5,8 @@ Seed sqlite in-memory quadrato a mano:
   2026-01-15 -> l'indice TWR (start-of-day) del 02-02 vale
   11000/(10000+500) = 1.047619... La curva "portfolio" DEVE uscire dall'indice
   TWR (fonte di verità), non dal NAV grezzo: 100 -> ~104.76, non 110.
-- MSCI_ACWI_NR_EUR (EUR): 140 -> 147 => 100 -> 105.
-- MSCI_USA_NR_EUR  (EUR): 6000 -> 6600 => 100 -> 110.
+- SPYY (EUR): 140 -> 147 => 100 -> 105.
+- SPYL  (EUR): 6000 -> 6600 => 100 -> 110.
 - La conversione BCE al layer di lettura resta (difensiva: se una serie
   arrivasse in valuta diversa da EUR); la si prova con righe USD inserite ad hoc
   (tasso 1.2 del giorno esatto e fallback 1.1 «più recente <= data»).
@@ -80,17 +80,17 @@ def _build_conn(*, with_benchmarks: bool = True) -> sqlite3.Connection:
 
     if with_benchmarks:
         prezzi = [
-            ("MSCI_ACWI_NR_EUR", "2026-01-02", 140.0, "EUR"),
-            ("MSCI_ACWI_NR_EUR", "2026-02-02", 147.0, "EUR"),
+            ("SPYY", "2026-01-02", 140.0, "EUR"),
+            ("SPYY", "2026-02-02", 147.0, "EUR"),
             # punto DOPO l'ultimo NAV: va troncato (finestra comune)
-            ("MSCI_ACWI_NR_EUR", "2026-02-05", 150.0, "EUR"),
-            ("MSCI_USA_NR_EUR", "2026-01-02", 6000.0, "EUR"),
-            ("MSCI_USA_NR_EUR", "2026-02-02", 6600.0, "EUR"),
+            ("SPYY", "2026-02-05", 150.0, "EUR"),
+            ("SPYL", "2026-01-02", 6000.0, "EUR"),
+            ("SPYL", "2026-02-02", 6600.0, "EUR"),
         ]
         for symbol, d, close, ccy in prezzi:
             c.execute(
                 "INSERT INTO benchmark_prices (symbol, date, close, currency, source) "
-                "VALUES (?, ?, ?, ?, 'msci')",
+                "VALUES (?, ?, ?, ?, 'ssga')",
                 (symbol, d, close, ccy),
             )
         # USD: tasso esatto il 02-01; per il 02-02 non c'è -> fallback al 2026-02-01
@@ -132,13 +132,13 @@ class TestGetBenchmark:
                                    "nav_segmenti"}  # additiva
         assert out["range"] == "YTD"
         assert [s["key"] for s in out["series"]] == [
-            "portfolio", "MSCI_ACWI_NR_EUR", "MSCI_USA_NR_EUR",
+            "portfolio", "SPYY", "SPYL",
         ]
-        # l'etichetta dice che è un INDICE, non l'ETF
+        # l'etichetta dice l'indice seguito e che è un ETF
         assert [s["label"] for s in out["series"]] == [
             "Portafoglio (TWR)",
-            "MSCI ACWI Net Return EUR",
-            "MSCI USA Net Return EUR",
+            "MSCI ACWI (ETF SPYY)",
+            "S&P 500 (ETF SPYL)",
         ]
 
     def test_portfolio_is_twr_index_rebased(self, conn):
@@ -150,23 +150,23 @@ class TestGetBenchmark:
         assert pts[-1]["value"] == pytest.approx(104.7619, abs=1e-3)
 
     def test_acwi_rebased_in_eur(self, conn):
-        pts = _series(get_benchmark(conn, "YTD"), "MSCI_ACWI_NR_EUR")["points"]
+        pts = _series(get_benchmark(conn, "YTD"), "SPYY")["points"]
         assert pts[0] == {"date": "2026-01-02", "value": 100.0}
         assert pts[1]["value"] == pytest.approx(105.0)
 
     def test_usa_eur_levels_used_as_is(self, conn):
-        """Livelli MSCI già in EUR: nessuna conversione (6000 -> 6600 = +10%)."""
-        pts = _series(get_benchmark(conn, "YTD"), "MSCI_USA_NR_EUR")["points"]
+        """Quote in EUR: nessuna conversione (6000 -> 6600 = +10%)."""
+        pts = _series(get_benchmark(conn, "YTD"), "SPYL")["points"]
         assert pts[0] == {"date": "2026-01-02", "value": 100.0}
         assert pts[1]["value"] == pytest.approx(110.0)
 
     def test_non_eur_row_still_converted_with_fallback_rate(self, conn):
-        """Difensivo: se una riga arrivasse in USD, si converte col tasso BCE del
+        """Le quote in USD si convertono col tasso BCE del
         giorno (1.2) o col più recente <= data (1.1 del 02-01 per il 02-02)."""
         conn.execute("UPDATE benchmark_prices SET currency='USD' "
-                     "WHERE symbol='MSCI_USA_NR_EUR'")
+                     "WHERE symbol='SPYL'")
         conn.commit()
-        pts = _series(get_benchmark(conn, "YTD"), "MSCI_USA_NR_EUR")["points"]
+        pts = _series(get_benchmark(conn, "YTD"), "SPYL")["points"]
         # 6000/1.2 = 5000 EUR (base); 6600/1.1 = 6000 EUR -> +20%
         assert pts[0] == {"date": "2026-01-02", "value": 100.0}
         assert pts[1]["value"] == pytest.approx(120.0)
@@ -174,7 +174,7 @@ class TestGetBenchmark:
     def test_benchmark_truncated_at_last_nav(self, conn):
         """Il punto ACWI del 2026-02-05 (dopo l'ultimo NAV) non entra: le curve
         si confrontano sulla stessa finestra."""
-        pts = _series(get_benchmark(conn, "YTD"), "MSCI_ACWI_NR_EUR")["points"]
+        pts = _series(get_benchmark(conn, "YTD"), "SPYY")["points"]
         assert [p["date"] for p in pts] == ["2026-01-02", "2026-02-02"]
 
     def test_fx_complete_when_all_rates_available(self, conn):
@@ -185,12 +185,12 @@ class TestGetBenchmark:
         mai) e fx_incomplete diventa True."""
         conn.execute(
             "INSERT INTO benchmark_prices (symbol, date, close, currency, source) "
-            "VALUES ('MSCI_USA_NR_EUR', '2026-01-01', 5900.0, 'USD', 'msci')"
+            "VALUES ('SPYL', '2026-01-01', 5900.0, 'USD', 'ssga')"
         )
         conn.commit()
         out = get_benchmark(conn, "YTD")
         assert out["fx_incomplete"] is True
-        pts = _series(out, "MSCI_USA_NR_EUR")["points"]
+        pts = _series(out, "SPYL")["points"]
         # il punto non convertibile è escluso; la base resta il 2026-01-02
         assert pts[0] == {"date": "2026-01-02", "value": 100.0}
 
@@ -198,8 +198,8 @@ class TestGetBenchmark:
         c = _build_conn(with_benchmarks=False)
         try:
             out = get_benchmark(c, "MAX")
-            assert _series(out, "MSCI_ACWI_NR_EUR")["points"] == []
-            assert _series(out, "MSCI_USA_NR_EUR")["points"] == []
+            assert _series(out, "SPYY")["points"] == []
+            assert _series(out, "SPYL")["points"] == []
             # il portafoglio resta pieno (serie indipendenti)
             assert len(_series(out, "portfolio")["points"]) == 2
         finally:
@@ -245,7 +245,7 @@ class TestBenchmarkRoute:
         body = r.json()
         assert body["range"] == "YTD"
         assert [s["key"] for s in body["series"]] == [
-            "portfolio", "MSCI_ACWI_NR_EUR", "MSCI_USA_NR_EUR",
+            "portfolio", "SPYY", "SPYL",
         ]
         assert body["fx_incomplete"] is False
         primo = body["series"][0]["points"][0]

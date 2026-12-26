@@ -276,6 +276,6 @@ docker compose run --rm cli doctor
   Anything else means the power supply or the cable cannot deliver enough. Use the official supply, and a powered enclosure for a hungry SSD.
 - **`docker info` says "No memory limit support".** Seen on Raspberry Pi OS and harmless for this stack, which sets no memory limits.
 - **The web image build is killed or the Pi freezes.** It ran out of memory. Build on another machine as in [Start](#start).
-- **The nightly ingest fails on `benchmark`.** The index levels come from an address of the MSCI website that is not a documented service, so it can change or refuse the request, on any machine; [its terms may also forbid automated use](../getting-started.md#benchmark-benchmark). The other sources keep running. If it goes on, turn the connector off in Settings, or set `PROVIDER_BENCHMARK_ENABLED=false` in `.env` and run `docker compose up -d`.
+- **The nightly ingest fails on `benchmark`.** The unit values come from [a file on the fund manager's website](../getting-started.md#benchmark-benchmark), which can change or refuse the request, on any machine. The other sources keep running. If it goes on, turn the connector off in Settings, or set `PROVIDER_BENCHMARK_ENABLED=false` in `.env` and run `docker compose up -d`.
 - **`doctor` says `scheduler.heartbeat` fails right after the start.** Wait a minute and run it again.
 - **`pg_restore` says `role "root" does not exist`.** Give the user: `-U fintech`, as in the restore commands of [getting started](../getting-started.md#backups-and-restore).
