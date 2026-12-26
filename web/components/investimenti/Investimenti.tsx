@@ -3,28 +3,33 @@
 // le spiegazioni stanno nelle note apribili dei pannelli.
 
 import Link from "next/link";
-import { RANGES, type Allocation, type Benchmark, type Costi, type Dividends, type Range, type Summary, type Timeseries } from "@/lib/api";
+import { RANGES, type Allocation, type Benchmark, type Costi, type Dividends, type Range, type Realized, type Summary, type Timeseries } from "@/lib/api";
 import { toneSegno } from "@/lib/format";
 import type { Ui } from "@/lib/ui";
 import { Note, Pannello, Readout, RigaStato } from "@/components/v3/ui";
 import { BarreDividendi, GraficoBenchmark, GraficoTwr, GraficoValore } from "./Grafici";
 import Posizioni from "./Posizioni";
+import Realizzati from "./Realizzati";
 import Scorrevole from "@/components/v3/Scorrevole";
 
 export interface DatiInvestimenti {
   range: Range;
   anno: number | null;
+  realizedYear: number | null;
   summary: Summary;
   ts: Timeseries;
   allocation: Allocation;
   benchmark: Benchmark | null;
   dividends: Dividends | null;
   costi: Costi | null;
+  realized: Realized | null;
 }
 
-export function hrefInvest(range: Range, anno: number | null): string {
+// `anno` filters the costs, `realized` the realized gains: each link keeps the other's year.
+export function hrefInvest(range: Range, anno: number | null, realized: number | null): string {
   const sp = new URLSearchParams({ range });
   if (anno != null) sp.set("anno", String(anno));
+  if (realized != null) sp.set("realized", String(realized));
   return `/investimenti?${sp}`;
 }
 
@@ -32,7 +37,7 @@ export function hrefInvest(range: Range, anno: number | null): string {
 const periodo = (r: string, ui: Ui) => (r === "1A" ? ui.t("inv.range_1y") : r);
 
 // Barra dei periodi (come la barra del mese di CASSA): 1M 6M YTD 1A MAX.
-export function BarraPeriodo({ range, anno, asOf, ui }: { range: Range; anno: number | null; asOf?: string; ui: Ui }) {
+export function BarraPeriodo({ range, anno, realizedYear, asOf, ui }: { range: Range; anno: number | null; realizedYear: number | null; asOf?: string; ui: Ui }) {
   return (
     <div className="flex items-center gap-2.5 border-b border-border bg-surface2 desk:h-12 desk:px-4 mob:justify-between">
       <nav aria-label={ui.t("inv.period")} className="flex mob:flex-1">
@@ -41,7 +46,7 @@ export function BarraPeriodo({ range, anno, asOf, ui }: { range: Range; anno: nu
           return (
             <Link
               key={r}
-              href={hrefInvest(r, anno)}
+              href={hrefInvest(r, anno, realizedYear)}
               aria-current={on ? "page" : undefined}
               className={
                 "flex items-center justify-center border border-border px-3 text-[12px] tracking-[0.05em] desk:h-7 mob:min-h-[44px] mob:flex-1 " +
@@ -138,7 +143,7 @@ function PannelloDividendi({ d, ui }: { d: Dividends | null; ui: Ui }) {
   );
 }
 
-function PannelloCosti({ c, range, anno, ui }: { c: Costi | null; range: Range; anno: number | null; ui: Ui }) {
+function PannelloCosti({ c, range, anno, realizedYear, ui }: { c: Costi | null; range: Range; anno: number | null; realizedYear: number | null; ui: Ui }) {
   const { t, f } = ui;
   if (!c || c.operazioni === 0) {
     return <Pannello titolo={t("inv.costs")}><RigaStato>{c ? t("inv.costs_none") : t("inv.costs_missing")}</RigaStato></Pannello>;
@@ -158,7 +163,7 @@ function PannelloCosti({ c, range, anno, ui }: { c: Costi | null; range: Range; 
           {scelte.map(([l, a]) => (
             <Link
               key={l}
-              href={hrefInvest(range, a)}
+              href={hrefInvest(range, a, realizedYear)}
               aria-current={a === anno ? "page" : undefined}
               className={"flex items-center px-1.5 font-normal tracking-[0.02em] mob:min-h-[44px] mob:px-3 " + (a === anno ? "bg-hdr-fg text-hdr-bg" : "hover:underline")}
             >
@@ -210,6 +215,79 @@ function PannelloCosti({ c, range, anno, ui }: { c: Costi | null; range: Range; 
   );
 }
 
+const FLEX_SECTIONS: Record<string, string> = { trades: "Trades", corporate_actions: "Corporate Actions" };
+
+// What is missing from the figures on screen, one sentence each: never a zero in its place.
+function realizedGaps(r: Realized, ui: Ui): string[] {
+  const { t, f } = ui;
+  if (r.per_anno.length === 0) return [t("rg.not_read")];
+  const years = r.per_anno.filter((y) => !y.complete && (r.anno == null || y.anno === r.anno));
+  const list = (ys: typeof years) => ys.map((y) => y.anno).join(", ");
+  const out: string[] = [];
+  const sections = [...new Set(years.flatMap((y) => y.missing_field))];
+  if (sections.length) out.push(t("rg.no_field", { years: list(years.filter((y) => y.missing_field.length)), sections: sections.map((s) => FLEX_SECTIONS[s] ?? s).join(", ") }));
+  if (years.some((y) => y.status === "no_section")) out.push(t("rg.no_trades"));
+  const open = years.filter((y) => y.status !== "no_field" && y.status !== "no_section");
+  const refused = open.filter((y) => y.unavailable && (y.status !== "before_account" || r.anno != null));
+  if (refused.length) out.push(t("rg.unavailable_years", { years: list(refused) }));
+  const unread = open.filter((y) => !y.first_day && !y.unavailable);
+  if (unread.length) out.push(t("rg.unread", { years: list(unread) }));
+  for (const y of open) if (y.first_day && y.last_day) out.push(t("rg.partial", { year: String(y.anno), from: f.dateFull(y.first_day), to: f.dateFull(y.last_day) }));
+  return out;
+}
+
+function PannelloRealizzati({ r, range, anno, realizedYear, ui }: { r: Realized | null; range: Range; anno: number | null; realizedYear: number | null; ui: Ui }) {
+  const { t, f } = ui;
+  if (!r) return <Pannello titolo={t("rg.title")}><RigaStato>{t("rg.unavailable")}</RigaStato></Pannello>;
+  const choices: [string, number | null][] = [[t("inv.all"), null], ...r.per_anno.map((y) => [String(y.anno), y.anno] as [string, number])];
+  const gaps = realizedGaps(r, ui);
+  const notes = [t("rg.note")];
+  if (r.unconverted.length) notes.push(t("rg.note_unconverted", { amounts: r.unconverted.map((u) => `${u.currency} ${f.num(u.realized)}`).join(", ") }));
+  if (r.without_pnl) notes.push(ui.tn("rg.note_without", r.without_pnl));
+  const before = r.per_anno.filter((y) => y.status === "before_account");
+  if (before.length && r.anno == null) notes.push(t("rg.unavailable_years", { years: before.map((y) => y.anno).join(", ") }));
+  if (r.coverage.missing_section.includes("corporate_actions")) notes.push(t("rg.no_actions"));
+  if (r.coverage.complete_from != null && r.coverage.missing.length > 0) notes.push(t("rg.complete_from", { year: String(r.coverage.complete_from) }));
+  return (
+    <Pannello
+      titolo={t("rg.title")}
+      azioni={
+        <>
+          {/* the currency never gives way to the years: they scroll, it does not shrink */}
+          <span className="shrink-0 font-normal tracking-[0.02em]">{r.currency}</span>
+          {choices.length > 1 && (
+            <Scorrevole as="nav" className="min-w-0" aria-label={t("rg.years")}>
+              <span className="flex w-max">
+                {choices.map(([l, y]) => (
+                  <Link
+                    key={l}
+                    href={hrefInvest(range, anno, y)}
+                    aria-current={y === realizedYear ? "page" : undefined}
+                    className={"flex items-center px-1.5 font-normal tracking-[0.02em] mob:min-h-[44px] mob:px-3 " + (y === realizedYear ? "bg-hdr-fg text-hdr-bg" : "hover:underline")}
+                  >
+                    {l}
+                  </Link>
+                ))}
+              </span>
+            </Scorrevole>
+          )}
+        </>
+      }
+    >
+      {r.per_anno.length > 0 && (
+        <div className="grid grid-cols-3 border-b border-rowline">
+          <Readout className="px-3.5 py-2.5" size="md" label={t("inv.total")} value={r.realized == null ? "-" : f.num(r.realized)} valueClass={toneSegno(r.realized ?? 0)} sub={r.anno == null ? t("rg.all_years") : String(r.anno)} />
+          <Readout className="px-3.5 py-2.5" size="md" label={t("rg.sales")} value={r.realized == null && r.sales_count === 0 ? "-" : String(r.sales_count)} valueClass="text-text" />
+          <Readout className="px-3.5 py-2.5" size="md" label={t("rg.securities")} value={r.realized == null && r.sales_count === 0 ? "-" : String(r.securities.length)} valueClass="text-text" sub={r.securities.length ? ui.tn("rg.closed_count", r.securities.filter((s) => s.closed).length) : undefined} />
+        </div>
+      )}
+      {gaps.map((g) => <RigaStato key={g} tono="attn">{g}</RigaStato>)}
+      {r.securities.length > 0 ? <Realizzati r={r} /> : gaps.length === 0 && <RigaStato>{t("rg.none")}</RigaStato>}
+      <Note note={notes} titolo={t("common.notes")} />
+    </Pannello>
+  );
+}
+
 export default function InvestimentiView({ d, ui }: { d: DatiInvestimenti; ui: Ui }) {
   const { t, f } = ui;
   const { summary: s, ts } = d;
@@ -252,7 +330,8 @@ export default function InvestimentiView({ d, ui }: { d: DatiInvestimenti; ui: U
           </Pannello>
         </div>
         <div className="flex min-w-0 flex-col">
-          <Posizioni a={d.allocation} nav={s.nav} />
+          <Posizioni a={d.allocation} nav={s.nav} realized={d.realized} />
+          <PannelloRealizzati r={d.realized} range={d.range} anno={d.anno} realizedYear={d.realizedYear} ui={ui} />
         </div>
       </div>
       <div className="grid grid-cols-2 border-t border-border mob:grid-cols-1">
@@ -260,7 +339,7 @@ export default function InvestimentiView({ d, ui }: { d: DatiInvestimenti; ui: U
           <PannelloDividendi d={d.dividends} ui={ui} />
         </div>
         <div className="min-w-0">
-          <PannelloCosti c={d.costi} range={d.range} anno={d.anno} ui={ui} />
+          <PannelloCosti c={d.costi} range={d.range} anno={d.anno} realizedYear={d.realizedYear} ui={ui} />
         </div>
       </div>
     </>

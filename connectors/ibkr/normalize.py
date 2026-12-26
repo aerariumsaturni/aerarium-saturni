@@ -437,6 +437,19 @@ def _declared_base_currency(statement) -> Optional[str]:
     return None
 
 
+def trade_executions(statement) -> list[dict[str, str]]:
+    """Attributes of the <Trade> rows at the finest granularity: no summaries, and no ORDER rows
+    when the export has the EXECUTION ones too (the same operation would count twice)."""
+    candidates: list[tuple[dict[str, str], str]] = []
+    for tr in statement.iter("Trade"):
+        level = (tr.get("levelOfDetail") or "").strip().upper()
+        if level not in TRADE_AGGREGATE_LEVELS:
+            candidates.append((tr.attrib, level))
+    if any(level == TRADE_EXECUTION_LEVEL for _, level in candidates):
+        candidates = [(a, lv) for a, lv in candidates if lv == TRADE_EXECUTION_LEVEL]
+    return [a for a, _ in candidates]
+
+
 def _parse_trades(statement, default_account_id: str) -> list["TradeRow"]:
     """Estrae le OPERAZIONI (sezione <Trades>) da un FlexStatement.
 
@@ -467,22 +480,9 @@ def _parse_trades(statement, default_account_id: str) -> list["TradeRow"]:
       (né tradeID né origTradeID) o senza tradeDate — con un WARNING nel log;
     - transactionID duplicati (l'ultima riga vista vince, coerente con l'UPSERT).
     """
-    candidates: list[tuple[dict[str, str], str]] = []
-    for tr in statement.iter("Trade"):
-        a = tr.attrib
-        level = (a.get("levelOfDetail") or "").strip().upper()
-        if level in TRADE_AGGREGATE_LEVELS:
-            continue
-        candidates.append((a, level))
-
-    # se la query espone sia gli ordini sia le esecuzioni, si tengono SOLO le
-    # esecuzioni: altrimenti la stessa operazione conterebbe due volte
-    if any(level == TRADE_EXECUTION_LEVEL for _, level in candidates):
-        candidates = [(a, lv) for a, lv in candidates if lv == TRADE_EXECUTION_LEVEL]
-
     base_currency = _declared_base_currency(statement)
     rows: dict[str, TradeRow] = {}
-    for a, _level in candidates:
+    for a in trade_executions(statement):
         transaction_id = (a.get("transactionID") or "").strip()
         # sulla cancellazione tradeID è vuoto: l'operazione è quella che annulla
         trade_id = (a.get("tradeID") or "").strip() or (a.get("origTradeID") or "").strip()
@@ -546,6 +546,17 @@ def _parse_trades(statement, default_account_id: str) -> list["TradeRow"]:
 CORPORATE_ACTION_DETAIL_LEVEL = "DETAIL"
 
 
+def corporate_action_details(statement) -> list[dict[str, str]]:
+    """Attributes of the <CorporateAction> rows; only the DETAIL ones when the export has them."""
+    candidates = [ca.attrib for ca in statement.iter("CorporateAction")]
+    levels = {(a.get("levelOfDetail") or "").strip().upper() for a in candidates}
+    if CORPORATE_ACTION_DETAIL_LEVEL in levels:
+        candidates = [a for a in candidates
+                      if (a.get("levelOfDetail") or "").strip().upper()
+                      == CORPORATE_ACTION_DETAIL_LEVEL]
+    return candidates
+
+
 def _parse_corporate_actions(statement, default_account_id: str) -> list["CorporateActionRow"]:
     """Estrae le AZIONI SOCIETARIE (sezione <CorporateActions>) da un FlexStatement.
 
@@ -559,14 +570,8 @@ def _parse_corporate_actions(statement, default_account_id: str) -> list["Corpor
     - Righe senza transactionID o reportDate: scartate con WARNING.
     - transactionID duplicati: l'ultima vince (coerente con l'UPSERT).
     """
-    candidates = [ca.attrib for ca in statement.iter("CorporateAction")]
-    levels = {(a.get("levelOfDetail") or "").strip().upper() for a in candidates}
-    if CORPORATE_ACTION_DETAIL_LEVEL in levels:
-        candidates = [a for a in candidates
-                      if (a.get("levelOfDetail") or "").strip().upper()
-                      == CORPORATE_ACTION_DETAIL_LEVEL]
     rows: dict[str, CorporateActionRow] = {}
-    for a in candidates:
+    for a in corporate_action_details(statement):
         transaction_id = (a.get("transactionID") or "").strip()
         report_date = _to_date(a.get("reportDate"))
         if not transaction_id or report_date is None:

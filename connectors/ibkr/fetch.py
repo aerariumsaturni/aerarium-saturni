@@ -17,6 +17,7 @@ Le credenziali si leggono da env (config.load_ibkr_config). MAI hardcodate.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from typing import Callable, Optional
 import time
 import xml.etree.ElementTree as ET
@@ -159,6 +160,7 @@ def fetch(
     retry_wait_s: float = 5.0,
     throttle_wait_s: float = 10.0,
     sleep: Callable[[float], None] = time.sleep,
+    period: Optional[tuple[date, date]] = None,
 ) -> str:
     """Esegue il flusso a due chiamate e ritorna lo statement XML grezzo.
 
@@ -171,6 +173,8 @@ def fetch(
         throttle_wait_s: attesa per il throttle (1018), più lunga.
         sleep: funzione di attesa, iniettabile (i test la sostituiscono per non
             rallentare).
+        period: first and last day to ask for (`fd`/`td`, at most 365 days) in place of the
+            period saved in the query; None = the query's own period.
 
     Returns:
         Il corpo XML dello statement (root FlexQueryResponse), da passare a normalize().
@@ -186,10 +190,10 @@ def fetch(
         transport = _default_transport
 
     # --- Passo 1: SendRequest ---
-    send_xml = transport(
-        SEND_REQUEST_URL,
-        {"t": config.flex_token, "q": config.flex_query_id, "v": FLEX_VERSION},
-    )
+    params = {"t": config.flex_token, "q": config.flex_query_id, "v": FLEX_VERSION}
+    if period is not None:
+        params["fd"], params["td"] = (d.strftime("%Y%m%d") for d in period)
+    send_xml = transport(SEND_REQUEST_URL, params)
     send = _parse_send_response(send_xml)
 
     # --- Passo 2: GetStatement (sull'Url restituito) con retry ---

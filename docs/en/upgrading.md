@@ -25,7 +25,10 @@ docker compose run --rm cli migrate
 docker compose run --rm cli doctor
 ```
 
-`up -d --build` rebuilds the worker image, so the scheduler, monitor and one-off services never run old code. For a one-off service, add `--build` as well: `docker compose run --rm --build <service>`. `migrate` applies any new migration and prints `The database is up to date.` when there is nothing left. This update has one, `016` (`Applied 016-control.sql`): two new tables, one for the jobs the settings page asks the scheduler to run and one that counts bank accesses. It changes no existing row. Until it is applied the scheduled jobs keep working, while **Update now** and connecting a bank answer that the database needs an update.
+`up -d --build` rebuilds the worker image, so the scheduler, monitor and one-off services never run old code. For a one-off service, add `--build` as well: `docker compose run --rm --build <service>`. `migrate` applies any new migration and prints `The database is up to date.` when there is nothing left. The latest two only add tables and change no existing row. Until they are applied the scheduled jobs keep working:
+
+- `016` (`Applied 016-control.sql`): one table for the jobs the settings page asks the scheduler to run and one that counts bank accesses. Without it, **Update now** and connecting a bank answer that the database needs an update.
+- `017` (`Applied 017-realized-pnl.sql`): the realized gains IBKR states and the years read so far. Without it, the section "Realized gains" of Investments says it is not available. After it, the section fills at the next nightly update; the earlier years follow, up to three a night. If the page says that the Flex query does not send the realized result, tick the field as in [getting started](getting-started.md#interactive-brokers-ibkr).
 
 **Check:** `doctor` ends with `0 failed`. The scheduler heartbeat check fails until the scheduler has ticked once, about a minute after `up -d`: wait and run `doctor` again.
 
