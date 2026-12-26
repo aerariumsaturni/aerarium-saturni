@@ -6,6 +6,7 @@ modo rumoroso (NavFormatError), mai scrivere righe inventate o tacere.
 
 from __future__ import annotations
 
+import zlib
 from datetime import date
 from decimal import Decimal
 
@@ -51,6 +52,14 @@ def test_nessuna_quota_nella_finestra_fallisce():
 def test_non_un_file_excel(contenuto):
     with pytest.raises(NavFormatError, match="forma"):
         _norm(contenuto)
+
+
+def test_file_rovinato(monkeypatch):
+    def rotto(*a):
+        raise zlib.error("Error -3 while decompressing data")
+    monkeypatch.setattr(modulo.zipfile.ZipFile, "read", rotto)
+    with pytest.raises(NavFormatError, match="forma"):
+        _norm(make_xlsx(QUOTE))
 
 
 def test_fondo_o_valuta_diversi():

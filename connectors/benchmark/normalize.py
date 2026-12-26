@@ -24,6 +24,7 @@ from __future__ import annotations
 import io
 import re
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -115,7 +116,8 @@ def normalize(contenuto: bytes, *, symbol: str, isin: str, currency: str = "USD"
     """
     try:
         righe = _righe(contenuto)
-    except (zipfile.BadZipFile, KeyError, IndexError, ValueError, ElementTree.ParseError) as exc:
+    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, KeyError, IndexError,
+            ValueError, ElementTree.ParseError) as exc:
         raise NavFormatError(f"{symbol}: la forma del file non è quella attesa ({exc})") from exc
 
     intestazione = next((i for i, r in enumerate(righe)
