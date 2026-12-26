@@ -193,7 +193,7 @@ class Page:
 def page(tmp_path, settings_folder, monkeypatch, caplog):
     """A signed-in browser on an install with nothing switched on."""
     from connectors.enablebanking import quota
-    from control import child, connectors, worker
+    from control import child, connectors, overview, worker
 
     (tmp_path / "secrets").mkdir()
     monkeypatch.chdir(tmp_path)
@@ -207,6 +207,7 @@ def page(tmp_path, settings_folder, monkeypatch, caplog):
     install.enable()
     monkeypatch.setattr(connectors, "connect", install.db)
     monkeypatch.setattr(connectors, "now", lambda: install.now)
+    monkeypatch.setattr(overview, "now", lambda: install.now)
     monkeypatch.setattr(quota, "connect", install.db)
 
     class SameProcess(child.Child):
