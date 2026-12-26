@@ -6,9 +6,9 @@ da un driver specifico.
 
 Idempotenza (db/migrations/004-benchmark-prices.sql):
 - benchmark_prices: PRIMARY KEY(symbol, date). Re-import dello stesso giorno ->
-  UPDATE del livello (la fonte può rettificare a posteriori), nessuna riga nuova.
+  UPDATE del prezzo (la fonte può rettificare a posteriori), nessuna riga nuova.
 - last_price_date(): ultima data in tabella per simbolo -> base del run
-  incrementale (run.py chiede solo la coda).
+  incrementale (run.py scrive solo la coda).
 
 NB: la connessione è DB-API 2.0 (psycopg per Postgres nel run reale; sqlite3 nei test).
 """

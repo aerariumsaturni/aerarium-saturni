@@ -1,26 +1,25 @@
-"""Entrypoint del connettore benchmark (MSCI): fetch -> normalize -> write per indice.
+"""Entrypoint del connettore benchmark: fetch -> normalize -> write per fondo.
 
 Uso:
     python -m connectors.benchmark.run
 
-Flusso (per ogni indice in config.BENCHMARKS), UNA richiesta per indice:
+Flusso (per ogni fondo in config.BENCHMARKS), UNA richiesta per fondo:
     1. finestra: se il simbolo non ha righe -> storico da BENCHMARK_START_DATE
        (default 2023-01-01) a oggi; altrimenti incrementale da
        (ultima data in tabella - OVERLAP_DAYS) a oggi;
-    2. scarica i livelli dall'endpoint MSCI (max 1 retry, fetch.py);
-    3. normalizza (severo: forma inattesa, serie diversa da quella chiesta o
-       risposta vuota = errore);
+    2. scarica il file delle quote dal sito del gestore (max 1 retry, fetch.py);
+    3. normalizza e tiene la finestra (severo: forma inattesa, fondo diverso da quello
+       chiesto o nessuna quota = errore);
     4. upsert idempotente su benchmark_prices.
 
-ISOLAMENTO PER-INDICE + FALLIMENTO RUMOROSO: un indice che fallisce non blocca
+ISOLAMENTO PER FONDO + FALLIMENTO RUMOROSO: un fondo che fallisce non blocca
 l'altro (che viene scritto), ma il run esce != 0 se ANCHE UNO SOLO fallisce.
-Diverso dal vecchio comportamento Yahoo («parziale = 0»): l'endpoint MSCI non è
-documentato, e un suo cambio di forma deve far diventare rosso il job notturno
+Il file può cambiare forma o indirizzo, e deve far diventare rosso il job notturno
 (e quindi il watchdog), non passare in silenzio. I dati già scritti restano
 (mai DELETE).
 
-Exit code: 0 tutti OK · 3 almeno un indice fallito · 2 config · 4 DB.
-Nessun segreto. MSCI's terms may forbid automated use: see fetch.py.
+Exit code: 0 tutti OK · 3 almeno un fondo fallito · 2 config · 4 DB.
+Nessun segreto. About the website's terms: see fetch.py.
 """
 
 from __future__ import annotations
@@ -31,8 +30,6 @@ import time
 from datetime import date, timedelta
 from typing import Callable, Optional, Sequence
 
-from core import clock
-
 from .config import (
     BENCHMARKS,
     OVERLAP_DAYS,
@@ -42,7 +39,7 @@ from .config import (
 )
 from .db import DIALECT_POSTGRES, last_price_date, write_prices
 from .fetch import BenchmarkFetchError, Transport, fetch
-from .normalize import MsciFormatError, normalize
+from .normalize import NavFormatError, normalize
 
 logger = logging.getLogger("connectors.benchmark")
 
@@ -57,7 +54,7 @@ def _load_dotenv() -> None:
 
 
 def window_start(conn, spec: BenchmarkSpec, *, dialect: str, history_start: date) -> date:
-    """Inizio della finestra per un indice: storico al primo run, coda poi."""
+    """Inizio della finestra per un fondo: storico al primo run, coda poi."""
     last = last_price_date(conn, spec.symbol, dialect=dialect)
     if last is None:
         return history_start
@@ -71,40 +68,36 @@ def import_benchmarks(
     transport: Optional[Transport] = None,
     benchmarks: Sequence[BenchmarkSpec] = BENCHMARKS,
     start: Optional[date] = None,
-    today: Optional[date] = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, dict]:
-    """Importa tutti gli indici con isolamento per-indice.
+    """Importa tutti i fondi con isolamento per fondo.
 
-    `start` = inizio dello storico per un indice ancora VUOTO in tabella
+    `start` = inizio dello storico per un fondo ancora VUOTO in tabella
     (default: benchmark_start_date()). Ritorna {symbol: {"ok": bool, "rows": int}}.
     """
     history_start = start or benchmark_start_date()
-    today = today or clock.today()
     results: dict[str, dict] = {}
     for spec in benchmarks:
         win_start = window_start(conn, spec, dialect=dialect, history_start=history_start)
         try:
-            body = fetch(spec.index_code, win_start, today, transport=transport,
-                         currency=spec.currency, sleep=sleep)
-            data = normalize(body, symbol=spec.symbol, currency=spec.currency,
-                             index_code=spec.index_code)
+            body = fetch(spec.ticker, transport=transport, sleep=sleep)
+            data = normalize(body, symbol=spec.symbol, isin=spec.isin,
+                             currency=spec.currency, start=win_start)
         except BenchmarkFetchError as exc:
-            logger.error("Indice %s (%s) FALLITO in download: %s. I dati già in "
-                         "tabella restano.", spec.symbol, spec.index_code, exc)
+            logger.error("Fondo %s (%s) FALLITO in download: %s. I dati già in "
+                         "tabella restano.", spec.symbol, spec.ticker, exc)
             results[spec.symbol] = {"ok": False, "rows": 0}
             continue
-        except MsciFormatError as exc:
-            logger.error("Indice %s (%s) FALLITO: la forma della risposta MSCI non è "
-                         "quella attesa o è vuota — %s. Endpoint non documentato: "
-                         "va ricontrollato.", spec.symbol, spec.index_code, exc)
+        except NavFormatError as exc:
+            logger.error("Fondo %s (%s) FALLITO: la forma del file delle quote non è "
+                         "quella attesa o è vuota — %s. Va ricontrollato.", spec.symbol, spec.ticker, exc)
             results[spec.symbol] = {"ok": False, "rows": 0}
             continue
 
         counts = write_prices(conn, data.rows, dialect=dialect)
         logger.info(
-            "Indice %s (%s): %d livelli upsert (%s, %s -> %s; finestra richiesta da %s).",
-            spec.symbol, spec.index_code, counts["prices"], data.currency,
+            "Fondo %s (%s): %d quote upsert (%s, %s -> %s; finestra da %s).",
+            spec.symbol, spec.ticker, counts["prices"], data.currency,
             data.rows[0].date.isoformat(), data.rows[-1].date.isoformat(),
             win_start.isoformat(),
         )
@@ -113,7 +106,7 @@ def import_benchmarks(
 
 
 def exit_code_from_results(results: dict[str, dict]) -> int:
-    """0 se TUTTI gli indici sono riusciti; 3 se anche uno solo è fallito."""
+    """0 se TUTTI i fondi sono riusciti; 3 se anche uno solo è fallito."""
     if results and all(r["ok"] for r in results.values()):
         return 0
     return 3
@@ -135,9 +128,9 @@ def main() -> int:
         logger.error("Config mancante o non valida: %s", exc)
         return 2
 
-    logger.info("Importo %d indici MSCI (storico dal %s al primo run): %s",
+    logger.info("Importo le quote di %d fondi (storico dal %s al primo run): %s",
                 len(BENCHMARKS), start.isoformat(),
-                ", ".join(f"{b.symbol}={b.index_code}" for b in BENCHMARKS))
+                ", ".join(f"{b.symbol}={b.ticker}" for b in BENCHMARKS))
 
     try:
         import psycopg

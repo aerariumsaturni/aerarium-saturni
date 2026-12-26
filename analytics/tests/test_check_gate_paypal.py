@@ -274,3 +274,140 @@ def test_maturazione_del_cancello_da_env(reg, monkeypatch):
     assert _per_valuta(reg.esegui())["EUR"]["ok"] is False
     monkeypatch.setenv("PAYPAL_MATURAZIONE_GIORNI", "14")
     assert _per_valuta(reg.esegui())["EUR"]["ok"] is True
+
+
+def test_pagamento_misto_conta_solo_la_parte_dal_saldo(reg):
+    reg.saldo("EUR", D0, 4.5)
+    ref = reg.mov("EUR", date(2026, 11, 2), -35.0, "saldo")
+    reg.saldo("EUR", OGGI, 0.0)
+    assert _per_valuta(reg.esegui())["EUR"]["ok"] is False
+    reg.c.execute("INSERT INTO transactions (account_id, date, amount, currency, raw_ref, "
+                  "base_currency) VALUES (3, '2026-11-04', -30.5, 'EUR', 'eb:carta', 'EUR')")
+    reg.c.execute("UPDATE paypal_movimenti SET gemella_tx_id = last_insert_rowid() "
+                  "WHERE raw_ref = ?", (ref,))
+    e = _per_valuta(reg.esegui())["EUR"]
+    assert e["ok"] is True and e["scarto"] == pytest.approx(0.0)
+
+
+def test_misto_in_attesa_della_riga_bancaria_pass(reg):
+    reg.saldo("EUR", D0, 30.0)
+    reg.saldo("EUR", date(2026, 11, 17), 30.0)
+    reg.mov("EUR", date(2026, 11, 18), -100.0, "in_attesa")   # 30 dal saldo, 70 dalla carta
+    reg.saldo("EUR", OGGI, 0.0)
+    e = _per_valuta(reg.esegui())["EUR"]
+    assert e["ok"] is True and e["n_ipotizzate_saldo"] == 1
+
+
+CAMBIO = date(2026, 11, 10)
+
+
+def _registro_cambio(reg, eur: float, usd: list[tuple[date, float]], giorno=CAMBIO):
+    """USD diventano `eur`; Enable Banking dà solo la riga in EUR. 1 EUR = 1,20 USD.
+    `usd` = i saldi in USD dopo il primo (D0, 1000)."""
+    reg.c.execute("INSERT INTO fx_rates (currency, date, rate_to_eur) VALUES ('USD', ?, 1.2)",
+                  (D0.isoformat(),))
+    reg.saldo("EUR", D0, 0.0)
+    reg.saldo("EUR", OGGI, eur)
+    for g, s in [(D0, 1000.0), *usd]:
+        reg.saldo("USD", g, s)
+    return _mov_cambio(reg, "EUR", giorno, eur)
+
+
+def _mov_cambio(reg, valuta, giorno, importo):
+    ref = reg.mov(valuta, giorno, importo, "saldo")
+    reg.c.execute("UPDATE paypal_movimenti SET bank_transaction_code = "
+                  "'PAYMENT/CURRENCY_TRANSFER' WHERE raw_ref = ?", (ref,))
+    return ref
+
+
+def _g(n):
+    return date(2026, 11, n)
+
+
+def _usd(reg):
+    return _per_valuta(reg.esegui())["USD"]
+
+
+def test_cambio_senza_la_gamba_in_uscita(reg):
+    _registro_cambio(reg, 400.0, [(_g(9), 1000.0), (_g(11), 500.0)])     # 480 + 4% di costo
+    e = _usd(reg)
+    assert e["ok"] is True and [g[:2] for g in e["gambe_mancanti"]] == [(CAMBIO, -500.0)]
+    assert "cambio del 2026-11-10: -500.00 USD" in gate.format_report(e)
+    assert _per_valuta(reg.esegui())["EUR"]["gambe_mancanti"] == []
+
+
+@pytest.mark.parametrize("dopo", [540.0, 440.0, 1000.0, 1500.0])
+def test_un_salto_che_non_vale_il_cambio_non_si_spiega(reg, dopo):
+    # -460 varrebbe meno di quanto è entrato (un cambio non rende), -560 troppo di più
+    _registro_cambio(reg, 400.0, [(_g(9), 1000.0), (_g(11), dopo)])
+    assert _usd(reg)["gambe_mancanti"] == []
+
+
+def test_un_errore_dopo_il_cambio_si_vede(reg):
+    _registro_cambio(reg, 400.0, [(_g(9), 1000.0), (_g(11), 500.0), (OGGI, 480.0)])
+    e = _usd(reg)
+    assert e["ok"] is False and e["scarto"] == pytest.approx(-20.0)
+
+
+@pytest.mark.parametrize("giorno, stato", [(9, "saldo"), (10, "saldo"), (10, "in_attesa")])
+def test_cambio_con_un_acquisto_vicino(reg, giorno, stato):
+    _registro_cambio(reg, 400.0, [(_g(9), 1000.0), (_g(11), 440.0)])
+    reg.mov("USD", _g(giorno), -60.0, stato)
+    e = _usd(reg)
+    assert e["ok"] is True and e["gambe_mancanti"][0][1] == -500.0
+
+
+@pytest.mark.parametrize("giorno", [9, 10, 11])
+def test_un_acquisto_piccolo_non_si_confonde_col_costo_del_cambio(reg, giorno):
+    # 400 EUR = 480 USD; il cambio costa 490 (2%) e in quei giorni si spendono altri 10
+    _registro_cambio(reg, 400.0, [(_g(9), 1000.0), (_g(11), 500.0), (OGGI, 500.0)])
+    reg.mov("USD", _g(giorno), -10.0, "saldo")
+    e = _usd(reg)
+    assert e["scarto"] == pytest.approx(0.0)
+    assert e["gambe_mancanti"][0][1] == -490.0
+
+
+def test_una_gamba_vera_va_al_cambio_del_suo_valore(reg):
+    _registro_cambio(reg, 400.0, [(_g(9), 1000.0), (_g(11), 400.0)])      # -500 senza riga
+    _mov_cambio(reg, "EUR", CAMBIO, 80.0)
+    _mov_cambio(reg, "USD", CAMBIO, -100.0)
+    e = _usd(reg)
+    assert e["ok"] is True and [g[1] for g in e["gambe_mancanti"]] == [-500.0]
+
+
+def test_un_cambio_vicino_fra_altre_valute_non_disturba(reg):
+    _registro_cambio(reg, 400.0, [(_g(9), 1000.0), (_g(11), 500.0), (_g(12), 500.0)])
+    reg.c.execute("INSERT INTO accounts (source, name, type, currency, institution) "
+                  "VALUES ('enablebanking', 'h:GBP', 'bank', 'GBP', 'PayPal')")
+    reg.acc["GBP"] = reg.c.execute("SELECT last_insert_rowid()").fetchone()[0]
+    reg.c.execute("INSERT INTO fx_rates (currency, date, rate_to_eur) VALUES ('GBP', ?, 0.8)",
+                  (D0.isoformat(),))
+    _mov_cambio(reg, "GBP", _g(11), 200.0)
+    e = _usd(reg)
+    assert e["ok"] is True and [g[1] for g in e["gambe_mancanti"]] == [-500.0]
+
+
+@pytest.mark.parametrize("secondo", [10, 11])
+def test_cambi_vicini_si_giudicano_insieme(reg, secondo):
+    _registro_cambio(reg, 400.0, [(_g(9), 1000.0), (_g(11), 400.0), (_g(12), 375.0)])
+    _mov_cambio(reg, "EUR", _g(secondo), 105.0)
+    if secondo == 10:
+        reg.saldo("USD", _g(11), 375.0)
+    e = _usd(reg)
+    assert e["ok"] is True and e["scarto"] == pytest.approx(0.0)
+    assert [g[1] for g in e["gambe_mancanti"]] == [-625.0]
+
+
+@pytest.mark.parametrize("giorno", [9, 10, 11])
+def test_cambio_con_tutte_e_due_le_gambe(reg, giorno):
+    _registro_cambio(reg, 400.0, [(_g(8), 1000.0), (_g(12), 500.0)])
+    _mov_cambio(reg, "USD", _g(giorno), -500.0)
+    e = _usd(reg)
+    assert e["ok"] is True and e["gambe_mancanti"] == []
+
+
+def test_un_saldo_negativo_non_e_un_errore(reg):
+    reg.saldo("EUR", D0, 5.0)
+    reg.mov("EUR", date(2026, 11, 2), -12.0, "saldo")
+    reg.saldo("EUR", OGGI, -7.0)
+    assert _per_valuta(reg.esegui())["EUR"]["ok"] is True

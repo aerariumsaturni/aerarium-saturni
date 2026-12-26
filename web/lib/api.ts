@@ -147,7 +147,7 @@ export interface BenchmarkPoint {
   value: number; // indice base 100 a inizio periodo
 }
 export interface BenchmarkSeries {
-  key: string; // "portfolio" | chiave dell'indice benchmark (es. "MSCI_ACWI_NR_EUR")
+  key: string; // "portfolio" | chiave dell'indice benchmark (es. "SPYY")
   label: string; // etichetta pronta per la legenda (dal contratto API)
   points: BenchmarkPoint[];
 }

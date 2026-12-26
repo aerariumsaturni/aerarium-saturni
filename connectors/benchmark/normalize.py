@@ -1,159 +1,144 @@
-"""normalize() — JSON dell'endpoint MSCI -> righe benchmark_prices.
+"""normalize() — file Excel delle quote di un fondo SPDR -> righe benchmark_prices.
 
-Forma attesa (settembre 2026):
+Forma attesa (dicembre 2026), un solo foglio:
 
-    {"indexes": {"INDEX_LEVELS": [{"level_eod": 525.08, "calc_date": 20260925}, ...]}}
+    Fund Name:    | ...
+    ISIN:         | IE00...
+    Report Date:  | 25-Dec-2026
+    NAV Currency: | USD
+    Date          | NAV | Shares Outstanding | ...
+    24-Dec-2026   | 123.45 | ...
+    ...
+    (testo legale in fondo)
 
-L'endpoint NON è documentato e può cambiare senza preavviso. Quindi qui si è
-SEVERI: qualunque deviazione (JSON non valido, chiavi mancanti, livello non
-numerico o <= 0, data non AAAAMMGG) o una lista VUOTA sollevano MsciFormatError
-con un messaggio chiaro. Mai righe inventate, mai silenzio.
-Chiavi in più accanto a INDEX_LEVELS sono tollerate (non cambiano il dato).
+Il file può cambiare senza preavviso. Quindi qui si è SEVERI: qualunque deviazione (file non
+Excel, ISIN o valuta diversi, intestazione mancante, quota non numerica o <= 0) o zero quote
+sollevano NavFormatError con un messaggio chiaro. Mai righe inventate, mai silenzio.
 
-I livelli sono già nella valuta richiesta (EUR): nessuna conversione BCE.
+Si legge con la sola libreria standard: un .xlsx è uno zip di XML, e qui servono due colonne.
+Le quote restano nella valuta del fondo: la conversione è del layer di lettura (tassi BCE).
 """
 
 from __future__ import annotations
 
-import json
+import io
+import re
+import zipfile
+import zlib
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from xml.etree import ElementTree
 
-SOURCE_MSCI = "msci"
+SOURCE_SSGA = "ssga"
+SENZA_QUOTA = "-"               # il gestore segna cosi' un giorno di cui non ha la quota
+MAX_XML_BYTES = 50_000_000      # un foglio vero sta sotto i 3 MB
+
+_NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+_MESI = {m: i for i, m in enumerate(
+    ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"), 1)}
+_DATA = re.compile(r"(\d{1,2})-([A-Z][a-z]{2})-(\d{4})")
 
 
-class MsciFormatError(ValueError):
-    """La risposta MSCI non ha la forma attesa o è vuota (endpoint cambiato?)."""
+class NavFormatError(ValueError):
+    """Il file delle quote non ha la forma attesa o è vuoto (file cambiato?)."""
 
 
 @dataclass
 class PriceRow:
-    """Un livello giornaliero -> riga benchmark_prices."""
+    """Una quota giornaliera -> riga benchmark_prices."""
     symbol: str
     date: date
     close: Decimal
     currency: str
-    source: str = SOURCE_MSCI
+    source: str = SOURCE_SSGA
 
 
 @dataclass
 class NormalizedPrices:
     rows: list[PriceRow] = field(default_factory=list)
-    currency: str = "EUR"
+    currency: str = "USD"
 
 
-def _parse_date(raw, symbol: str) -> date:
-    s = str(raw).strip()
-    if len(s) != 8 or not s.isdigit():
-        raise MsciFormatError(
-            f"{symbol}: calc_date inattesa {raw!r} (atteso AAAAMMGG): la forma "
-            "della risposta MSCI è cambiata?"
-        )
+def _xml(archivio: zipfile.ZipFile, nome: str) -> ElementTree.Element:
+    if archivio.getinfo(nome).file_size > MAX_XML_BYTES:
+        raise ValueError(f"{nome} troppo grande")
+    return ElementTree.fromstring(archivio.read(nome))
+
+
+def _righe(contenuto: bytes) -> list[dict[str, str]]:
+    """Le righe del foglio come {lettera della colonna: testo}."""
+    with zipfile.ZipFile(io.BytesIO(contenuto)) as archivio:
+        testi = ["".join(t.text or "" for t in si.iter(f"{_NS}t"))
+                 for si in _xml(archivio, "xl/sharedStrings.xml")]
+        foglio = _xml(archivio, "xl/worksheets/sheet1.xml")
+    righe = []
+    for riga in foglio.iter(f"{_NS}row"):
+        celle: dict[str, str] = {}
+        for c in riga:
+            v = c.find(f"{_NS}v")
+            if v is None or v.text is None:
+                continue
+            colonna = c.get("r", "").rstrip("0123456789")
+            celle[colonna] = testi[int(v.text)] if c.get("t") == "s" else v.text
+        righe.append(celle)
+    return righe
+
+
+def _parse_date(raw: str, symbol: str) -> date | None:
+    """La data di una riga di quote; None se la riga non ne ha una (il testo in fondo)."""
+    trovata = _DATA.fullmatch(raw.strip())
+    if trovata is None:
+        return None
+    giorno, mese, anno = trovata.groups()
     try:
-        return date(int(s[:4]), int(s[4:6]), int(s[6:]))
-    except ValueError as exc:
-        raise MsciFormatError(f"{symbol}: calc_date non valida {raw!r}") from exc
+        return date(int(anno), _MESI[mese], int(giorno))
+    except (KeyError, ValueError) as exc:
+        raise NavFormatError(f"{symbol}: data non valida {raw!r}") from exc
 
 
-def _parse_level(raw, symbol: str) -> Decimal:
-    if isinstance(raw, bool) or raw is None:
-        raise MsciFormatError(f"{symbol}: level_eod mancante o non numerico ({raw!r})")
+def _parse_nav(raw: str | None, symbol: str) -> Decimal:
     try:
         d = Decimal(str(raw))
-    except (InvalidOperation, ValueError) as exc:
-        raise MsciFormatError(f"{symbol}: level_eod non numerico ({raw!r})") from exc
+    except InvalidOperation as exc:
+        raise NavFormatError(f"{symbol}: quota non numerica ({raw!r})") from exc
     if not d.is_finite() or d <= 0:
-        raise MsciFormatError(f"{symbol}: level_eod non valido ({raw!r})")
+        raise NavFormatError(f"{symbol}: quota non valida ({raw!r})")
     return d
 
 
-# Metadati in testa alla risposta.
-_META_CODE = "msci_index_code"
-_META_VARIANT = "index_variant_type"
-_META_CURRENCY = "ISO_currency_symbol"
-
-
-def _check_identity(payload: dict, *, symbol: str, index_code: str,
-                    variant: str, currency: str) -> None:
-    """La risposta deve descrivere ESATTAMENTE la serie chiesta.
-
-    Protegge da un indice sbagliato (la multi-richiesta restituisce solo il
-    primo), da un price return al posto del net return, e soprattutto da una
-    valuta diversa: i livelli si scrivono come EUR senza conversione.
-    """
-    attesi = {_META_CODE: index_code, _META_VARIANT: variant, _META_CURRENCY: currency}
-    for chiave, atteso in attesi.items():
-        if chiave not in payload:
-            raise MsciFormatError(
-                f"{symbol}: forma della risposta MSCI cambiata — manca il metadato "
-                f"'{chiave}' (chiavi trovate: {sorted(payload)})"
-            )
-        trovato = str(payload[chiave]).strip()
-        if trovato.upper() != atteso.upper():
-            raise MsciFormatError(
-                f"{symbol}: la risposta MSCI descrive un'altra serie — {chiave}="
-                f"{trovato!r}, atteso {atteso!r}"
-            )
-
-
-def normalize(
-    json_text: str,
-    *,
-    symbol: str,
-    currency: str = "EUR",
-    index_code: str | None = None,
-    variant: str = "NETR",
-) -> NormalizedPrices:
-    """Parsa la risposta MSCI in righe PriceRow (deduplicate e ordinate per data).
-
-    Se `index_code` è dato (sempre, da run.py) si verifica anche che i metadati
-    di testa (codice, variante, valuta) corrispondano alla richiesta.
+def normalize(contenuto: bytes, *, symbol: str, isin: str, currency: str = "USD",
+              start: date | None = None) -> NormalizedPrices:
+    """Parsa il file in righe PriceRow dal giorno `start`, deduplicate e ordinate per data.
 
     Raises:
-        MsciFormatError: forma inattesa, serie diversa o nessun livello.
+        NavFormatError: forma inattesa, fondo o valuta diversi, nessuna quota da `start`.
     """
     try:
-        payload = json.loads(json_text)
-    except (json.JSONDecodeError, TypeError) as exc:
-        inizio = str(json_text)[:80].replace("\n", " ")
-        raise MsciFormatError(
-            f"{symbol}: risposta MSCI non è JSON (inizio: {inizio!r})"
-        ) from exc
+        righe = _righe(contenuto)
+    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, KeyError, IndexError,
+            ValueError, ElementTree.ParseError) as exc:
+        raise NavFormatError(f"{symbol}: la forma del file non è quella attesa ({exc})") from exc
 
-    indexes = payload.get("indexes") if isinstance(payload, dict) else None
-    if not isinstance(indexes, dict):
-        chiavi = sorted(payload) if isinstance(payload, dict) else type(payload).__name__
-        raise MsciFormatError(
-            f"{symbol}: forma della risposta MSCI cambiata — manca l'oggetto "
-            f"'indexes' (chiavi trovate: {chiavi})"
-        )
-    if index_code is not None:
-        _check_identity(payload, symbol=symbol, index_code=index_code,
-                        variant=variant, currency=currency)
-    levels = indexes.get("INDEX_LEVELS")
-    if not isinstance(levels, list):
-        raise MsciFormatError(
-            f"{symbol}: forma della risposta MSCI cambiata — 'indexes.INDEX_LEVELS' "
-            f"non è una lista (chiavi trovate: {sorted(indexes)})"
-        )
-    if not levels:
-        raise MsciFormatError(
-            f"{symbol}: risposta MSCI VUOTA (0 livelli nella finestra richiesta): "
-            "endpoint cambiato, indice sparito o finestra sbagliata"
-        )
+    intestazione = next((i for i, r in enumerate(righe)
+                         if r.get("A") == "Date" and r.get("B") == "NAV"), None)
+    if intestazione is None:
+        raise NavFormatError(f"{symbol}: forma del file cambiata — manca la riga «Date | NAV»")
+    testa = {r.get("A", "").strip(): r.get("B", "").strip() for r in righe[:intestazione]}
+    for chiave, atteso in (("ISIN:", isin), ("NAV Currency:", currency)):
+        if testa.get(chiave) != atteso:
+            raise NavFormatError(f"{symbol}: il file descrive un'altra serie — {chiave} "
+                                 f"{testa.get(chiave)!r}, atteso {atteso!r}")
 
     seen: dict[date, PriceRow] = {}
-    for item in levels:
-        if not isinstance(item, dict) or "level_eod" not in item or "calc_date" not in item:
-            raise MsciFormatError(
-                f"{symbol}: forma della risposta MSCI cambiata — elemento inatteso "
-                f"in INDEX_LEVELS: {str(item)[:80]!r}"
-            )
-        d = _parse_date(item["calc_date"], symbol)
-        seen[d] = PriceRow(
-            symbol=symbol, date=d, close=_parse_level(item["level_eod"], symbol),
-            currency=currency, source=SOURCE_MSCI,
-        )
-
+    for riga in righe[intestazione + 1:]:
+        d = _parse_date(riga.get("A", ""), symbol)
+        if d is None or (start is not None and d < start):
+            continue
+        if riga.get("B", "").strip() == SENZA_QUOTA:
+            continue
+        seen[d] = PriceRow(symbol=symbol, date=d, close=_parse_nav(riga.get("B"), symbol),
+                           currency=currency)
+    if not seen:
+        raise NavFormatError(f"{symbol}: nessuna quota dal {start}: file vuoto o forma cambiata")
     return NormalizedPrices(rows=[seen[d] for d in sorted(seen)], currency=currency)

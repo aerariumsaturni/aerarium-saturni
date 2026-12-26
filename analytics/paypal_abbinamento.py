@@ -21,10 +21,18 @@ Regole, nell'ordine:
   Candidate: righe dei conti delle `fonti` (FONTI_CARTA_PAYPAL), stesso verso, testo con
   «PAYPAL» (ASSUNZIONE, disattivabile solo per misurarla), non già
   gemelle di un altro movimento (1:1).
-  3. MATURAZIONE: senza gemella, `saldo` se oggi >= data + MATURAZIONE_GIORNI e OGNI fonte
+  3. MISTO: PayPal usa prima tutto il saldo e addebita alla carta solo il resto. Un'uscita senza
+     gemella è mista se UNA SOLA candidata nella stessa valuta ha un importo più piccolo e la
+     differenza è, al centesimo, il saldo PayPal disponibile (`disponibili`: i saldi si leggono
+     una volta al giorno, quindi se ne provano più d'uno). Esito `saldo` con la gemella: dal
+     saldo esce solo la differenza (`quota_saldo`), il resto è già in banca. Se le candidate
+     sono più d'una, o se l'uscita supera il saldo, questo non è andato sotto zero e c'è una
+     riga bancaria più piccola, il movimento resta `in_attesa` e si segnala `ambigua`: maturare
+     per intero conterebbe due volte la parte pagata con la carta.
+  4. MATURAZIONE: senza gemella, `saldo` se oggi >= data + MATURAZIONE_GIORNI e OGNI fonte
      ha freschezza >= data + MATURAZIONE_GIORNI (guardia: un consenso bancario scaduto non
      deve far maturare acquisti con carta come spese dal saldo). Altrimenti `in_attesa`.
-  4. GEMELLA TARDIVA: una riga già `saldo` di cui compare una gemella esatta non si tocca;
+  5. GEMELLA TARDIVA: una riga già `saldo` di cui compare una gemella esatta non si tocca;
      l'esito la segnala (`gemella_tardiva`) e la correzione è manuale (CLI `marca`). Le righe
      decise a mano (`metodo = manuale`) non si segnalano più.
 
@@ -157,6 +165,23 @@ def _esatte(m: MovimentoPayPal, righe: Iterable[RigaBanca]) -> list[RigaBanca]:
     return sorted(c, key=lambda b: (abs((b.data - m.data).days), b.id))
 
 
+def quota_saldo(importo: float, importo_gemella: Optional[float]) -> float:
+    """Quanto di una riga `saldo` ha toccato il saldo: tutto, o il resto se è mista."""
+    return round(importo - (importo_gemella or 0.0), 2)
+
+
+def disponibili(importo: float, giorno: date, saldi: Sequence[tuple[date, float]],
+                altre_uscite: float = 0.0) -> list[float]:
+    """I saldi (> 0) che un'uscita di quel giorno può aver trovato, dal più grande.
+
+    Il saldo si legge una volta al giorno, a un'ora che non si conosce rispetto al movimento:
+    valgono l'ultimo di un giorno prima e quello del giorno stesso, anche tolte le
+    `altre_uscite` (>= 0) dello stesso giorno. `saldi` è in ordine di data."""
+    prima = [s for g, s in saldi if g < giorno][-1:] + [s for g, s in saldi if g == giorno]
+    trovati = {round(s - tolte, 2) for s in prima for tolte in (0.0, altre_uscite)}
+    return sorted((s for s in trovati if 0 < s < abs(importo)), reverse=True)
+
+
 def _scarto_cambio(m: MovimentoPayPal, b: RigaBanca, a_eur: AEur) -> Optional[float]:
     v_pp = a_eur(abs(m.importo), m.valuta.upper(), m.data)
     v_b = a_eur(abs(b.importo), b.valuta.upper(), m.data)
@@ -177,18 +202,20 @@ def abbina(
     tolleranza_cambio: float = TOLLERANZA_CAMBIO,
     finestra_giorni: int = FINESTRA_GIORNI,
     filtro_testo: bool = True,
+    saldi: Optional[Mapping[str, Sequence[tuple[date, float]]]] = None,
 ) -> list[Esito]:
     """Esiti per i movimenti `in_attesa` (tutti) e per i `saldo` con una gemella tardiva.
 
     `movimenti` contiene TUTTE le righe dell'anticamera (anche definitive): le `carta`
     servono a sapere quali righe bancarie sono già gemelle (1:1). `freschezza` = per ogni
     istituto delle `fonti`, il giorno fino a cui la banca è aggiornata (fonte assente =
-    non aggiornata: la guardia blocca).
+    non aggiornata: la guardia blocca). `saldi` = per valuta, i saldi PayPal letti,
+    in ordine di data (assenti: nessun pagamento misto si riconosce).
     """
     fonti_set = frozenset(fonti)
     banche = sorted(righe_banca, key=lambda b: b.id)
     usate: set[int] = {m.gemella_tx_id for m in movimenti
-                       if m.stato == CARTA and m.gemella_tx_id is not None}
+                       if m.stato != IN_ATTESA and m.gemella_tx_id is not None}
     ordine = sorted(movimenti, key=lambda m: (m.data, m.raw_ref, m.id))
     in_attesa = [m for m in ordine if m.stato == IN_ATTESA]
 
@@ -229,7 +256,40 @@ def abbina(
                                 segnalazione=SEGNALAZIONE_AMBIGUA,
                                 n_candidate_cambio=len(cambio))
 
-    # 3. maturazione con guardia di freschezza delle banche
+    # 3. misto: saldo fino a zero, il resto dalla carta
+    for m in in_attesa:
+        if m.id in esiti:
+            continue
+        letti = (saldi or {}).get(m.valuta.upper(), ())
+        if m.importo >= 0 or not letti:
+            continue
+        minori = [b for b in candidate(m) if b.valuta.upper() == m.valuta.upper()
+                  and _centesimi(b.importo) < _centesimi(m.importo)]
+        altre = sum(-x.importo for x in movimenti if x.id != m.id and x.stato != CARTA
+                    and x.data == m.data and x.importo < 0 and x.valuta.upper() == m.valuta.upper()
+                    and esiti.get(x.id, x).stato != CARTA)
+        resti = {_centesimi(m.importo) - _centesimi(s)
+                 for s in disponibili(m.importo, m.data, letti, altre)}
+        miste = [b for b in minori if _centesimi(b.importo) in resti]
+        if len(miste) != 1:
+            entrate = sum(x.importo for x in movimenti if x.stato != CARTA and x.data == m.data
+                          and x.importo > 0 and x.valuta.upper() == m.valuta.upper()
+                          and esiti.get(x.id, x).stato != CARTA)
+            massimo = max([s for g, s in letti if g < m.data][-1:]
+                          + [s for g, s in letti if g == m.data], default=None)
+            sotto_zero = any(s < 0 for g, s in letti
+                             if m.data <= g <= m.data + timedelta(days=maturazione_giorni))
+            if miste or (minori and massimo is not None and not sotto_zero
+                         and _centesimi(m.importo) > round((massimo + entrate - altre) * 100)):
+                esiti[m.id] = Esito(id=m.id, raw_ref=m.raw_ref, stato=IN_ATTESA,
+                                    segnalazione=SEGNALAZIONE_AMBIGUA)
+        else:
+            b = miste[0]
+            usate.add(b.id)
+            esiti[m.id] = Esito(id=m.id, raw_ref=m.raw_ref, stato=SALDO, metodo=METODO_ESATTO,
+                                gemella_tx_id=b.id, ritardo_giorni=(b.data - m.data).days)
+
+    # 4. maturazione con guardia di freschezza delle banche
     for m in in_attesa:
         if m.id in esiti:
             continue
@@ -238,10 +298,11 @@ def abbina(
         stato = SALDO if (oggi >= soglia and fresche) else IN_ATTESA
         esiti[m.id] = Esito(id=m.id, raw_ref=m.raw_ref, stato=stato)
 
-    # 4. gemella tardiva: la riga `saldo` resta intatta, si segnala soltanto
+    # 5. gemella tardiva: la riga `saldo` resta intatta, si segnala soltanto
     for m in ordine:
         # una decisione manuale (CLI `marca`) è finale: non si ri-segnala
-        if m.stato != SALDO or m.metodo == METODO_MANUALE:
+        # e una riga mista ha gia' la sua gemella
+        if m.stato != SALDO or m.metodo == METODO_MANUALE or m.gemella_tx_id is not None:
             continue
         esatte = _esatte(m, candidate(m))
         if esatte:

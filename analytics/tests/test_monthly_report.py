@@ -243,9 +243,9 @@ def _conn_storico() -> sqlite3.Connection:
     _saldo(c, buddy, "2026-05-31", 1100.0)
     _saldo(c, buddy, "2026-06-30", 1250.0)
 
-    # Benchmark: indici MSCI net return, livelli GIA' in EUR
-    for sym, ccy, mag, giu in (("MSCI_ACWI_NR_EUR", "EUR", 100.0, 106.0),
-                               ("MSCI_USA_NR_EUR", "EUR", 4000.0, 4120.0)):
+    # Benchmark: quote di ETF, qui in EUR
+    for sym, ccy, mag, giu in (("SPYY", "EUR", 100.0, 106.0),
+                               ("SPYL", "EUR", 4000.0, 4120.0)):
         c.execute(
             "INSERT INTO benchmark_prices (symbol, date, close, currency, source) "
             "VALUES (?, '2026-05-29', ?, ?, 'test')", (sym, mag, ccy))
@@ -508,7 +508,7 @@ def test_benchmark_con_prezzi():
     twr = fp["patrimonio"]["twr_mese_pct"]
     assert twr == pytest.approx(round((11792 / 11552 - 1) * 100, 2))  # 2,08
     bench = fp["patrimonio"]["benchmark"]
-    assert [b["simbolo"] for b in bench] == ["MSCI_ACWI_NR_EUR", "MSCI_USA_NR_EUR"]
+    assert [b["simbolo"] for b in bench] == ["SPYY", "SPYL"]
     vwce, sp = bench
     assert vwce["rendimento_mese_pct"] == pytest.approx(6.0)   # 100 → 106
     assert sp["rendimento_mese_pct"] == pytest.approx(3.0)     # 4000 → 4120 in EUR

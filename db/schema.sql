@@ -113,15 +113,15 @@ CREATE TABLE IF NOT EXISTS fx_rates (
 );
 
 -- benchmark_prices: chiusure giornaliere dei benchmark (migrazione 004).
--- Vedi connectors/benchmark/. Livelli di indici MSCI Net
--- Return gia' in EUR (nessuna conversione); lo schema resta generico: una serie in
--- altra valuta verrebbe convertita al layer di lettura con i tassi BCE (fx_rates).
+-- Vedi connectors/benchmark/. Quote di ETF
+-- indicizzati nella valuta del fondo: la conversione avviene al layer di lettura con i
+-- tassi BCE (fx_rates).
 CREATE TABLE IF NOT EXISTS benchmark_prices (
-    symbol      TEXT NOT NULL,              -- chiave serie (MSCI_ACWI_NR_EUR, MSCI_USA_NR_EUR)
+    symbol      TEXT NOT NULL,              -- chiave serie (SPYY, SPYL)
     date        DATE NOT NULL,              -- giornata di borsa
-    close       NUMERIC NOT NULL,           -- livello di chiusura (level_eod MSCI)
+    close       NUMERIC NOT NULL,           -- quota del giorno (NAV)
     currency    TEXT NOT NULL,              -- valuta NATIVA della serie (EUR, USD)
-    source      TEXT NOT NULL,              -- fonte dei dati (msci; storico: yahoo)
+    source      TEXT NOT NULL,              -- fonte dei dati (ssga; storico: msci, yahoo)
     imported_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     -- IDEMPOTENZA: un solo prezzo per simbolo/data
     PRIMARY KEY (symbol, date)

@@ -1,6 +1,6 @@
 {
-  "benchmark.name": "MSCI benchmark indices",
-  "benchmark.terms": "Read this before you turn it on: MSCI's terms of use may forbid automated downloads of its index data. This connector reads, once a day for each index, an address of the MSCI website that is not a documented service. Whether you may do that is for you to check with MSCI's terms. Without it the dashboard works the same, only without the comparison with an index.",
-  "setting.PROVIDER_BENCHMARK_ENABLED.label": "Use MSCI benchmark indices",
-  "setting.PROVIDER_BENCHMARK_ENABLED.help": "Read this before you turn it on: MSCI's terms of use may forbid automated downloads of its index data. This connector reads, once a day for each index, an address of the MSCI website that is not a documented service. Whether you may do that is for you to check with MSCI's terms. Without it the dashboard works the same, only without the comparison with an index."
+  "benchmark.name": "Benchmark index funds",
+  "benchmark.terms": "Read this before you turn it on: this connector downloads, once a day for each fund, the file with the daily unit values that State Street publishes on its website for two of its index ETFs (SPYY, MSCI ACWI, and SPYL, S&P 500). The website's terms allow personal use and forbid passing the data on. Whether your use fits is for you to check with those terms. Without it the dashboard works the same, only without the comparison with an index.",
+  "setting.PROVIDER_BENCHMARK_ENABLED.label": "Use the benchmark index funds",
+  "setting.PROVIDER_BENCHMARK_ENABLED.help": "Read this before you turn it on: this connector downloads, once a day for each fund, the file with the daily unit values that State Street publishes on its website for two of its index ETFs (SPYY, MSCI ACWI, and SPYL, S&P 500). The website's terms allow personal use and forbid passing the data on. Whether your use fits is for you to check with those terms. Without it the dashboard works the same, only without the comparison with an index."
 }

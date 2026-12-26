@@ -413,9 +413,9 @@ La riga è nel riepilogo in fondo al log. Con l'inbox vuota il passo non fa null
 
 ### Benchmark (`benchmark`)
 
-Livelli degli indici per il confronto con un benchmark (MSCI ACWI e MSCI USA, dati end-of-day). Non richiede chiavi ed è spento per impostazione predefinita.
+Quote giornaliere di due ETF indicizzati, per il confronto con un benchmark: SPYY segue l'MSCI ACWI (mondo), SPYL l'S&P 500. Entrambi reinvestono i dividendi, quindi la quota si muove come l'indice con i dividendi, meno i costi del fondo. SPYL parte dal 31 ottobre 2023. Le quote sono in dollari e si convertono con i cambi della BCE. Non richiede chiavi ed è spento per impostazione predefinita.
 
-**Prima di accenderlo:** le condizioni d'uso di MSCI possono vietare lo scaricamento automatico dei dati dei suoi indici. Il connettore legge, una volta al giorno per ogni indice, un indirizzo del sito di MSCI che non è un servizio documentato. Se puoi farlo lo devi verificare tu nelle [condizioni di MSCI](https://www.msci.com/terms-of-use). L'indirizzo può anche cambiare o rifiutare la richiesta. Senza questo connettore tutto il resto funziona, solo senza il confronto con un indice.
+**Prima di accenderlo:** il connettore scarica, una volta al giorno per ogni fondo, il file con le quote che State Street offre nelle pagine dei fondi. Le condizioni del sito consentono l'uso personale e vietano di cedere i dati ad altri. Se il tuo uso rientra lo devi verificare tu in [quelle condizioni](https://www.ssga.com/de/en_gb/footer/terms-and-conditions). Il file può anche cambiare o sparire. Senza questo connettore tutto il resto funziona, solo senza il confronto con un indice.
 
 Per accenderlo, imposta:
 

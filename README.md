@@ -32,7 +32,6 @@ The name comes from the *aerarium Saturni*, the treasury of ancient Rome. It was
   <img src="brand/providers/paypal.svg" width="160" alt="PayPal">
   <img src="brand/providers/alpian.svg" width="160" alt="Alpian">
   <img src="brand/providers/ecb.svg" width="160" alt="European Central Bank">
-  <img src="brand/providers/msci.svg" width="160" alt="MSCI">
 </p>
 
 Every bank and broker is off until you switch it on, so you connect only the banks and brokers you use. Enable Banking reaches [many more banks](https://enablebanking.com/open-banking-apis) than the ones shown here.
@@ -84,7 +83,7 @@ The screenshots use invented data. The web interface is in English or Italian: s
 | Enable Banking | Any bank Enable Banking supports. Tried with Revolut, Buddy Bank and PayPal | Bank API (PSD2) |
 | Alpian | Statements | CSV export |
 | ECB | Exchange rates | Public reference rates |
-| MSCI | Benchmark index levels (MSCI ACWI and MSCI USA) | Off by default. An undocumented address of the MSCI website. MSCI's terms may forbid automated use: [read this first](docs/en/getting-started.md#benchmark-benchmark) |
+| State Street (SPDR ETFs) | Daily unit values of two index ETFs, for the benchmark (MSCI ACWI and S&P 500) | Off by default. The files the fund pages offer. The website's terms allow personal use only: [read this first](docs/en/getting-started.md#benchmark-benchmark) |
 
 Alpian is imported from its CSV export, because Enable Banking does not support Alpian.
 

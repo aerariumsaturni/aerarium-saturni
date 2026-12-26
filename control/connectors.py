@@ -51,7 +51,7 @@ PREFIX = "bank:"
 KEY_FILE = "ENABLEBANKING_PRIVATE_KEY_PATH"
 SKIP = "INGESTION_SKIP"
 # Files of `brand/providers`, without `.svg`. A bank that is not here shows its name.
-LOGOS = {"ibkr": "interactive-brokers", ALPIAN: "alpian", "benchmark": "msci"}
+LOGOS = {"ibkr": "interactive-brokers", ALPIAN: "alpian"}
 BANK_LOGOS = {"revolut": "revolut", "buddy-bank": "buddy-bank", "paypal": "paypal"}
 RUNS_READ = 60          # newest runs looked at: weeks of daily ones, or many updates by hand
 # Reasons that pass by themselves: the bank's own trouble, its daily limit, our database.
