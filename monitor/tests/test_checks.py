@@ -166,11 +166,23 @@ def test_stale_data_date_is_the_latest_of_all_sources(db, enable, ctx):
 
 def test_stale_uses_per_provider_tables_and_override(db, enable, ctx, monkeypatch):
     enable("ecb", "benchmark")
-    db.execute("INSERT INTO fx_rates VALUES (?)", ((NOW.date() - timedelta(days=6)).isoformat(),))
-    db.execute("INSERT INTO benchmark_prices VALUES (?)", ((NOW.date() - timedelta(days=5)).isoformat(),))
-    assert [i.key for i in checks.stale_providers(ctx())] == ["stale:ecb"]  # limits: ecb 5, benchmark 5
-    monkeypatch.setenv("PROVIDER_ECB_FRESHNESS_DAYS", "7")
+    db.execute("INSERT INTO fx_rates VALUES (?)", ((NOW.date() - timedelta(days=8)).isoformat(),))
+    db.execute("INSERT INTO benchmark_prices VALUES (?)", ((NOW.date() - timedelta(days=7)).isoformat(),))
+    assert [i.key for i in checks.stale_providers(ctx())] == ["stale:ecb"]  # limits: ecb 7, benchmark 7
+    monkeypatch.setenv("PROVIDER_ECB_FRESHNESS_DAYS", "9")
     assert checks.stale_providers(ctx()) == []
+
+
+def test_christmas_and_easter_are_not_stale(db, enable, ctx):
+    """Data of 24 December, then of the 29th, read on the morning of the 30th: 6 days old
+    until then. One failed run on top (7 days) is `ingest:`'s business, not a stale source."""
+    enable("ecb", "benchmark")
+    for days, expected in ((6, []), (7, []), (8, ["stale:benchmark", "stale:ecb"])):
+        day = (NOW.date() - timedelta(days=days)).isoformat()
+        for table in ("fx_rates", "benchmark_prices"):
+            db.execute(f"DELETE FROM {table}")
+            db.execute(f"INSERT INTO {table} VALUES (?)", (day,))
+        assert sorted(i.key for i in checks.stale_providers(ctx())) == expected
 
 
 def test_provider_without_any_data_is_stale(db, enable, ctx):

@@ -36,7 +36,7 @@ def test_first_descriptors_values():
     reg = providers.registry()
     assert reg["ibkr"].kind == "automatic" and reg["ibkr"].freshness_days == 4
     assert reg["enablebanking"].freshness_days == 4
-    assert reg["ecb"].freshness_days == 5 and reg["benchmark"].freshness_days == 5
+    assert reg["ecb"].freshness_days == 7 and reg["benchmark"].freshness_days == 7
     assert reg["alpiancsv"].kind == "manual" and reg["alpiancsv"].freshness_days is None
     for backfill in ("revolutcsv", "buddybankpdf"):
         assert reg[backfill].ingest_module is None and reg[backfill].freshness_days is None
