@@ -16,6 +16,9 @@ if (!web || !api || !out) {
 mkdirSync(out, { recursive: true });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// open the n-th security of the realized gains and bring the section to the top
+const REALIZED = (n) => `{ const s = [...document.querySelectorAll("section")].find((x) => /realized|realizzati/i.test(x.querySelector("h2").textContent)); s.querySelectorAll("tbody tr button")[${n}].click(); s.scrollIntoView(); }`;
+
 // name, path, layouts it applies to, actions run after the load (a page expression)
 const STATI = [
   { nome: "cash", path: "/" },
@@ -28,6 +31,16 @@ const STATI = [
   { nome: "investments-max", path: "/investimenti?range=MAX" },
   { nome: "investments-notes", path: "/investimenti", azione: `document.querySelectorAll("details summary").forEach((s) => s.click())` },
   { nome: "position-detail", path: "/investimenti", azione: `(document.querySelector("tbody tr button")||{click(){}}).click()` },
+  { nome: "realized", path: "/investimenti", azione: `[...document.querySelectorAll("h2")].find((h) => /realized|realizzati/i.test(h.textContent)).scrollIntoView()` },
+  { nome: "realized-year", path: `/investimenti?anno=${new Date().getFullYear()}&realized=${new Date().getFullYear() - 1}`, azione: REALIZED(0) },
+  { nome: "realized-open", path: "/investimenti", azione: REALIZED(2) },
+  { nome: "realized-closed", path: "/investimenti", azione: REALIZED(0) },
+  { nome: "realized-gaps", path: "/investimenti", realized: "gaps", azione: REALIZED(1) + `; document.querySelectorAll("details summary").forEach((s) => s.click())` },
+  { nome: "realized-refused", path: "/investimenti", realized: "refused", azione: REALIZED(1) },
+  { nome: "realized-sections", path: "/investimenti", realized: "sections", azione: REALIZED(1) + `; document.querySelectorAll("details summary").forEach((s) => s.click())` },
+  { nome: "realized-no-trades", path: "/investimenti", realized: "trades", azione: `[...document.querySelectorAll("h2")].find((h) => /realized|realizzati/i.test(h.textContent)).scrollIntoView()` },
+  { nome: "position-shared", path: "/investimenti", realized: "sections", azione: `[...document.querySelectorAll("tbody tr button")].find((b) => b.textContent.includes("EXTK")).click(); [...document.querySelectorAll("h2")][3].scrollIntoView()` },
+  { nome: "position-realized", path: "/investimenti", realized: "gaps", azione: `[...document.querySelectorAll("tbody tr button")].find((b) => b.textContent.includes("EXTK")).click(); [...document.querySelectorAll("h2")][3].scrollIntoView()` },
   { nome: "plan", path: "/piano" },
   { nome: "plan-notes", path: "/piano", azione: `document.querySelectorAll("details summary").forEach((s) => s.click())` },
   { nome: "ask", path: "/chat", layouts: ["mob"] },
@@ -71,6 +84,7 @@ try {
     for (const st of STATI) {
       for (const [lay, w, h, mobile] of LAYOUTS) {
         if (st.layouts && !st.layouts.includes(lay)) continue;
+        await fetch(`${api}/__mock`, { method: "POST", body: JSON.stringify({ realized: st.realized ?? "full" }) });
         for (const tema of ["light", "dark"]) {
           await apri(c, `${web}${st.path}`, { w, h, mobile, tema });
           if (st.azione) {

@@ -30,6 +30,7 @@ from .cutoff import filter_by_cutoff
 from .db import DIALECT_POSTGRES, ExportIncoerente, check_export_coherence, write_normalized
 from .fetch import FlexError, fetch
 from .normalize import NormalizedData, normalize
+from .realized import update_realized
 
 logger = logging.getLogger("connectors.ibkr")
 
@@ -172,6 +173,16 @@ def main(argv: Optional[list[str]] = None) -> int:
         "corporate_actions=%(corporate_actions)d",
         counts,
     )
+
+    # Realized gains live in tables of their own. Whatever happens here, the import above is
+    # written and this run is as good as it was without them.
+    if args.solo is None:
+        try:
+            with psycopg.connect(pg_cfg.dsn()) as conn:
+                update_realized(conn, xml, ibkr_cfg)
+        except Exception as exc:  # noqa: BLE001 - the type only: an HTTP error quotes the token
+            logger.warning("Realized gains not updated (%s). Is the database up to date "
+                           "(docker compose run --rm cli migrate)?", type(exc).__name__)
     return 0
 
 

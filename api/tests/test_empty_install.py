@@ -53,7 +53,7 @@ def test_ready_with_nothing(nothing, monkeypatch):
     for path in ("/api/cassa", "/api/spese"):
         r = c.get(path)
         assert r.status_code == 200 and r.json()["has_accounts"] is False
-    for path in ("/api/timeseries", "/api/allocation", "/api/benchmark", "/api/dividends", "/api/costi"):
+    for path in ("/api/timeseries", "/api/allocation", "/api/benchmark", "/api/dividends", "/api/costi", "/api/realized"):
         assert c.get(path).status_code == 200, path
 
 

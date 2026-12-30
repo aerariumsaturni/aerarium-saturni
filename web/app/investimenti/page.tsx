@@ -12,13 +12,14 @@ import {
   fetchBenchmarkServer,
   fetchCostiServer,
   fetchDividendsServer,
+  fetchRealizedServer,
   fetchSummaryServer,
   fetchTimeseriesServer,
   type Range,
 } from "@/lib/api";
 
 // INVESTIMENTI: tutto renderizzato sul server da ?range= (1M…MAX) e
-// ?anno= (costi). Benchmark, dividendi e costi sono opzionali: se non rispondono
+// ?anno= (costi) e ?realized= (guadagni realizzati). Benchmark, dividendi, costi e realizzati sono opzionali: se non rispondono
 // il loro pannello lo dice, il resto della pagina resta.
 export const dynamic = "force-dynamic";
 
@@ -33,12 +34,16 @@ export default async function Page({
   const ui = await getUi();
   const r = primo(sp.range);
   const range: Range = (RANGES as string[]).includes(r ?? "") ? (r as Range) : "YTD";
-  const a = parseInt(primo(sp.anno) ?? "", 10);
-  const anno = Number.isInteger(a) && a > 1990 && a < 2200 ? a : null;
+  const year = (v: string | string[] | undefined) => {
+    const a = parseInt(primo(v) ?? "", 10);
+    return Number.isInteger(a) && a > 1990 && a < 2200 ? a : null;
+  };
+  const anno = year(sp.anno);
+  const realizedYear = year(sp.realized);
   try {
     const valute = await valuteOpzionali();
     const ccy = await ccyDaRichiesta(sp, valute);
-    const [summary, ts, allocation, benchmark, dividends, costi] = await Promise.all([
+    const [summary, ts, allocation, benchmark, dividends, costi, realized] = await Promise.all([
       // 422 = the API is up and has fewer than two days of account value.
       fetchSummaryServer(range, ccy).catch((e) => {
         if (e instanceof ApiError && e.status === 422) return null;
@@ -49,6 +54,7 @@ export default async function Page({
       fetchBenchmarkServer(range, ccy).catch(() => null),
       fetchDividendsServer(range, ccy).catch(() => null),
       fetchCostiServer(anno, ccy).catch(() => null),
+      fetchRealizedServer(realizedYear, ccy).catch(() => null),
     ]);
     if (summary === null) {
       const started = ts.points.length > 0;
@@ -73,8 +79,8 @@ export default async function Page({
         <div className="px-3 pt-3 mob:block desk:hidden">
           <SottoNavInvestimenti attiva="investimenti" />
         </div>
-        <BarraPeriodo range={range} anno={anno} asOf={asOf} ui={ui} />
-        <InvestimentiView d={{ range, anno, summary, ts, allocation, benchmark, dividends, costi }} ui={ui} />
+        <BarraPeriodo range={range} anno={anno} realizedYear={realizedYear} asOf={asOf} ui={ui} />
+        <InvestimentiView d={{ range, anno, realizedYear, summary, ts, allocation, benchmark, dividends, costi, realized }} ui={ui} />
       </div>
     );
   } catch {

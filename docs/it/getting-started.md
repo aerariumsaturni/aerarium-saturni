@@ -274,6 +274,8 @@ La riga è nel riepilogo in fondo al log, che oggi è in italiano.
 
 Ti servono un token Flex e una query Flex dal Client Portal (Performance & Reports, Flex Queries). Crea una Activity Flex Query in formato **XML** con queste sezioni: Open Positions (`OpenPosition`), Trades (`Trade`), Cash Report (`CashReportCurrency`), Cash Transactions (`CashTransaction`), Corporate Actions (`CorporateAction`) e il riepilogo del patrimonio per data di rendiconto in valuta base (`EquitySummaryByReportDateInBase`). Il parser legge quegli elementi e ignora il resto. Annota l'ID della query, poi genera il token in Flex Web Service Configuration (scegli la scadenza più lunga e nessuna restrizione di IP).
 
+Per la sezione "Guadagni realizzati" della pagina Investimenti, spunta il campo "Realized P/L" (`fifoPnlRealized`) in Trades e in Corporate Actions. Spunta anche "Transaction ID" in entrambe, e "Open/Close Indicator" in Trades: senza quest'ultimo, una vendita con risultato esattamente zero non compare nell'elenco. Lascia il periodo su "Year to Date". L'aggiornamento notturno legge quel periodo, poi chiede da solo a IBKR gli anni precedenti del conto, fino a tre per notte, finché non ne manca nessuno. Un anno che IBKR rifiuta tre volte viene richiesto una volta al mese: può essere prima dell'apertura del conto. La pagina dice quali anni mancano e quale sezione o campo aggiungere alla query.
+
 **Dalla pagina delle impostazioni:**
 
 1. In Connettori trova la riga "Interactive Brokers". Dice "Spento". Premi "Accendi", poi "Gestisci".

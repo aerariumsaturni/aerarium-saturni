@@ -58,7 +58,7 @@ def test_fresh_schema_has_no_pending():
     recorded = set(re.findall(r"'(\d{3}-[^']+\.sql)'", block))
     on_disk = {f.name for f in MIGRATIONS.glob("[0-9][0-9][0-9]-*.sql")}
     assert recorded == on_disk
-    assert {"015-scheduler.sql", "016-control.sql"} <= on_disk
+    assert {"015-scheduler.sql", "016-control.sql", "017-realized-pnl.sql"} <= on_disk
 
 
 def test_fresh_database_runner_sees_nothing_pending(db, mdir):
@@ -155,12 +155,15 @@ def test_postgres_fresh_schema_and_upgrade_path():
             old.execute("DROP TABLE scheduler_state")
             old.execute("DROP TABLE job_requests")
             old.execute("DROP TABLE bank_accesses")
+            old.execute("DROP TABLE realized_pnl")
+            old.execute("DROP TABLE realized_coverage")
             old.commit()
             with pytest.raises(migrate.MigrationError):
                 migrate.pending(old)
             migrate.baseline(old, 14)
-            assert migrate.pending(old) == ["015-scheduler.sql", "016-control.sql"]
-            assert migrate.apply(old) == ["015-scheduler.sql", "016-control.sql"]
+            todo = ["015-scheduler.sql", "016-control.sql", "017-realized-pnl.sql"]
+            assert migrate.pending(old) == todo
+            assert migrate.apply(old) == todo
             assert migrate.apply(old) == []
             old.execute("INSERT INTO scheduler_state (job, last_status) VALUES ('__scheduler__', 'ok')")
             with pytest.raises(psycopg.errors.CheckViolation):
@@ -215,6 +218,31 @@ def test_postgres_016_rollback_forgets_the_migration_and_it_applies_again():
             assert not tables & {"job_requests", "bank_accesses"} and "scheduler_state" in tables
             assert migrate.pending(conn) == ["016-control.sql"]
             assert migrate.apply(conn) == ["016-control.sql"]
+            assert conn.execute("SELECT job FROM scheduler_state").fetchall() == [("keep",)]
+    finally:
+        with psycopg.connect(PG_DSN, autocommit=True) as admin:
+            admin.execute(f'DROP DATABASE IF EXISTS "{name}"')
+
+
+@pytest.mark.skipif(not PG_DSN, reason="PG_TEST_ADMIN_DSN not set: Postgres run skipped here")
+def test_postgres_017_rollback_forgets_the_migration_and_it_applies_again():
+    psycopg = pytest.importorskip("psycopg")
+    base = PG_DSN.rsplit("/", 1)[0]
+    name = f"test_rollb_{uuid.uuid4().hex[:10]}"
+    with psycopg.connect(PG_DSN, autocommit=True) as admin:
+        admin.execute(f'CREATE DATABASE "{name}"')
+    try:
+        with psycopg.connect(f"{base}/{name}") as conn:
+            conn.execute(SCHEMA_SQL.read_text(encoding="utf-8"))
+            conn.commit()
+            conn.execute("INSERT INTO scheduler_state (job) VALUES ('keep')")
+            conn.execute((MIGRATIONS / "rollback" / "017-realized-pnl-rollback.sql").read_text(encoding="utf-8"))
+            conn.commit()
+            tables = {r[0] for r in conn.execute(
+                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'")}
+            assert not tables & {"realized_pnl", "realized_coverage"} and {"trades", "corporate_actions"} <= tables
+            assert migrate.pending(conn) == ["017-realized-pnl.sql"]
+            assert migrate.apply(conn) == ["017-realized-pnl.sql"]
             assert conn.execute("SELECT job FROM scheduler_state").fetchall() == [("keep",)]
     finally:
         with psycopg.connect(PG_DSN, autocommit=True) as admin:

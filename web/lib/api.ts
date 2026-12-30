@@ -214,6 +214,8 @@ export const fetchDividendsServer = (range: Range, ccy?: Ccy) =>
   serverGet<Dividends>(withCcy(`/api/dividends?range=${range}`, ccy));
 export const fetchCostiServer = (anno: number | null, ccy?: Ccy) =>
   serverGet<Costi>(withCcy(anno == null ? "/api/costi" : `/api/costi?anno=${anno}`, ccy));
+export const fetchRealizedServer = (year: number | null, ccy?: Ccy) =>
+  serverGet<Realized>(withCcy(year == null ? "/api/realized" : `/api/realized?anno=${year}`, ccy));
 // CASSA / SPESE (UI v3): tipi in lib/cassa.ts.
 export const fetchCassaServer = (month: string, ccy?: Ccy, q?: string | null) =>
   serverGet<Cassa>(withCcy(conQuery(`/api/cassa`, { month, q }), ccy));
@@ -408,3 +410,59 @@ export interface Costi extends ValutaMeta {
   per_anno: CostiAnno[];
 }
 
+// GET /api/realized?anno= — realized gains as IBKR states them, net of commissions.
+export interface RealizedSum {
+  realized: number | null; // in `currency` of the answer; null = not read or not convertible, never zero
+  sales_count: number;
+  unconverted: { currency: string; realized: number }[]; // left out of `realized`: no exchange rate
+  without_pnl: number; // sales IBKR gives no result for, left out as well
+}
+export interface RealizedSale {
+  date: string;
+  kind: "sale" | "cover" | "corporate_action";
+  quantity: number;
+  price: number | null; // in the currency of the sale, like realized_native
+  currency: string;
+  commission: number | null; // already inside `realized`
+  commission_currency: string;
+  realized: number | null;
+  realized_native: number | null;
+}
+export interface RealizedSecurity extends RealizedSum {
+  id: string;
+  symbol: string;
+  former_symbols: string[];
+  isin: string | null;
+  closed: boolean;
+  sales: RealizedSale[];
+}
+export interface RealizedYear extends RealizedSum {
+  anno: number;
+  complete: boolean;
+  status: "pending" | "ok" | "no_field" | "no_section" | "refused" | "before_account";
+  first_day: string | null; // days read from IBKR; null = none
+  last_day: string | null;
+  missing_field: string[]; // sections of the Flex query without the field
+  missing_section: string[]; // sections the export does not have
+  unavailable: boolean; // IBKR does not give it: before the account, or too old
+}
+export interface RealizedPosition {
+  symbol: string;
+  realized: number | null; // every year, whatever `anno`
+  unrealized: number | null;
+  total: number | null;
+  shared_with: string[]; // other lines of the same security that `realized` covers too: no total then
+}
+export interface RealizedCoverage {
+  complete: boolean;
+  complete_from: number | null;
+  missing: number[]; // years with sales not read
+  missing_section: string[];
+}
+export interface Realized extends ValutaMeta, RealizedSum {
+  anno: number | null;
+  securities: RealizedSecurity[];
+  per_anno: RealizedYear[]; // newest first
+  positions: RealizedPosition[];
+  coverage: RealizedCoverage;
+}

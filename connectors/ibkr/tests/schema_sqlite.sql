@@ -141,3 +141,44 @@ CREATE TABLE corporate_actions (
     base_currency TEXT NOT NULL DEFAULT 'EUR'  -- migr. 010; default SOLO di comodo per le fixture dei lettori
 );
 CREATE UNIQUE INDEX uq_corporate_actions_transaction_id ON corporate_actions (transaction_id);
+
+-- migr. 017: realized gains
+CREATE TABLE realized_pnl (
+    transaction_id       TEXT PRIMARY KEY,
+    account_id           INTEGER REFERENCES accounts (id),
+    kind                 TEXT NOT NULL CHECK (kind IN ('trade', 'corporate_action')),
+    trade_id             TEXT,
+    action_id            TEXT,
+    transaction_type     TEXT,
+    date                 TEXT NOT NULL,
+    symbol               TEXT NOT NULL,
+    conid                TEXT,
+    isin                 TEXT,
+    asset_category       TEXT,
+    sub_category         TEXT,
+    description          TEXT,
+    quantity             NUMERIC,
+    price                NUMERIC,
+    currency             TEXT NOT NULL,
+    commission           NUMERIC,
+    commission_currency  TEXT,
+    realized             NUMERIC,
+    fx_rate              NUMERIC,
+    base_currency        TEXT,
+    imported_at          TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX realized_pnl_date_idx ON realized_pnl (date);
+
+CREATE TABLE realized_coverage (
+    year            INTEGER PRIMARY KEY,
+    first_day       TEXT,
+    last_day        TEXT,
+    status          TEXT NOT NULL
+                    CHECK (status IN ('pending', 'ok', 'no_field', 'no_section', 'refused',
+                                      'before_account')),
+    detail          TEXT,
+    first_activity  TEXT,
+    asked_on        TEXT,
+    refusals        INTEGER NOT NULL DEFAULT 0,
+    updated_at      TEXT DEFAULT CURRENT_TIMESTAMP
+);

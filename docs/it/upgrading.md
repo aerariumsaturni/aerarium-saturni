@@ -25,7 +25,10 @@ docker compose run --rm cli migrate
 docker compose run --rm cli doctor
 ```
 
-`up -d --build` ricostruisce l'immagine del worker, quindi scheduler, monitor e servizi una tantum non eseguono mai codice vecchio. Per un servizio una tantum aggiungi anche `--build`: `docker compose run --rm --build <servizio>`. `migrate` applica le nuove migrazioni e stampa `The database is up to date.` quando non resta nulla. Questo aggiornamento ne ha una, la `016` (`Applied 016-control.sql`): due tabelle nuove, una per i job che la pagina delle impostazioni chiede allo scheduler e una che conta gli accessi alle banche. Non cambia nessuna riga esistente. Finché non è applicata i job pianificati continuano a funzionare, mentre **Aggiorna ora** e il collegamento di una banca rispondono che il database va aggiornato.
+`up -d --build` ricostruisce l'immagine del worker, quindi scheduler, monitor e servizi una tantum non eseguono mai codice vecchio. Per un servizio una tantum aggiungi anche `--build`: `docker compose run --rm --build <servizio>`. `migrate` applica le nuove migrazioni e stampa `The database is up to date.` quando non resta nulla. Le ultime due aggiungono solo tabelle e non cambiano nessuna riga esistente. Finché non sono applicate i job pianificati continuano a funzionare:
+
+- `016` (`Applied 016-control.sql`): una tabella per i job che la pagina delle impostazioni chiede allo scheduler e una che conta gli accessi alle banche. Senza, **Aggiorna ora** e il collegamento di una banca rispondono che il database va aggiornato.
+- `017` (`Applied 017-realized-pnl.sql`): i guadagni realizzati indicati da IBKR e gli anni letti finora. Senza, la sezione "Guadagni realizzati" di Investimenti dice che non è disponibile. Dopo, la sezione si riempie al prossimo aggiornamento notturno; gli anni precedenti seguono, fino a tre per notte. Se la pagina dice che la Flex Query non invia il risultato realizzato, spunta il campo come in [per iniziare](getting-started.md#interactive-brokers-ibkr).
 
 **Verifica:** `doctor` finisce con `0 failed`. Il controllo del battito dello scheduler fallisce finché lo scheduler non ha battuto una volta, circa un minuto dopo `up -d`: aspetta e riesegui `doctor`.
 

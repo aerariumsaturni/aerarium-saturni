@@ -45,6 +45,7 @@ from api.queries import (
     get_liquidity,
     get_montecarlo,
     get_ready,
+    get_realized,
     get_savings,
     get_summary,
     get_timeseries,
@@ -436,6 +437,20 @@ def costi(
     """
     try:
         return get_costi(conn, anno, ccy=ccy)
+    except ValueError as exc:
+        raise _refused(422, exc) from exc
+
+
+@app.get("/api/realized")
+def realized(
+    conn: DbConn,
+    ccy: Ccy,
+    anno: int | None = Query(default=None, description="Year of the sales (omitted = all)"),
+) -> dict[str, Any]:
+    """Realized gains per security and per sale, as IBKR states them, and which years of the
+    account were read. The gains are already inside the NAV: a view, not an addition."""
+    try:
+        return get_realized(conn, anno, ccy=ccy)
     except ValueError as exc:
         raise _refused(422, exc) from exc
 
