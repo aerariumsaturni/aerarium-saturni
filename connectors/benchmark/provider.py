@@ -8,6 +8,6 @@ PROVIDER = Provider(
     kind="automatic",
     ingest_module="connectors.benchmark.run",
     ingest_order=70,
-    freshness_days=5,
+    freshness_days=7,  # Christmas and Easter: 5 days between two dates, 6 when the next run reads them
     terms_key="benchmark.terms",
 )

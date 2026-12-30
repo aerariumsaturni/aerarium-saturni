@@ -41,7 +41,7 @@ PROVIDER = Provider(
 | `ingest_order` | Ordine nell'ingestione notturna. Oggi: `ecb` 10, `ibkr` 20, `enablebanking` 30, `alpiancsv` 40, passi della pipeline 50–60, `benchmark` 70. |
 | `settings` | Ogni chiave di configurazione letta dal pacchetto, registrata con `core.settings`. I segreti hanno `secret=True` e **nessun valore predefinito**. |
 | `default_enabled` | Se il provider gira senza che l'utente lo accenda. Lasciarlo `False` salvo che serva a ogni installazione. |
-| `freshness_days` | Giorni di calendario senza dati nuovi oltre i quali il monitor segnala la fonte come non aggiornata. Scegliere un valore che assorba fine settimana e festivi. `None` salta il controllo (sempre per le fonti manuali). |
+| `freshness_days` | Giorni di calendario senza dati nuovi oltre i quali il monitor segnala la fonte come non aggiornata. Scegliere un valore che assorba fine settimana e festivi: a Natale e a Pasqua i dati di mercato possono avere 6 giorni prima che arrivi il valore successivo. `None` salta il controllo (sempre per le fonti manuali). |
 | `data_sources` | Valori di `accounts.source` la cui data più recente (saldo, movimento o scaricamento) misura la freschezza. |
 | `diagnose` | `diagnose(testo_errore) -> Fix | None`: trasforma un errore noto nei passi per risolverlo. |
 | `extra_checks` | `extra_checks(ctx) -> list[Incident]`: controlli che solo questo provider sa fare (per esempio un consenso che scade). |

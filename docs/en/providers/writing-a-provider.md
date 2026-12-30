@@ -40,7 +40,7 @@ PROVIDER = Provider(
 | `ingest_order` | Order in the nightly ingest. Today: `ecb` 10, `ibkr` 20, `enablebanking` 30, `alpiancsv` 40, pipeline steps 50–60, `benchmark` 70. |
 | `settings` | Every configuration key the package reads, registered with `core.settings`. Secrets have `secret=True` and **no default**. |
 | `default_enabled` | Whether the provider runs without the user switching it on. Keep it `False` unless every installation needs it. |
-| `freshness_days` | Maximum calendar days without new data before the monitor reports the source as stale. Pick a value that absorbs weekends and holidays. `None` skips the check (always for manual sources). |
+| `freshness_days` | Maximum calendar days without new data before the monitor reports the source as stale. Pick a value that absorbs weekends and holidays: at Christmas and Easter, market data can be 6 days old before the next value arrives. `None` skips the check (always for manual sources). |
 | `data_sources` | `accounts.source` values whose newest balance, transaction or fetch date measures freshness. |
 | `diagnose` | `diagnose(error_text) -> Fix | None`: turns a known error into fix steps. |
 | `extra_checks` | `extra_checks(ctx) -> list[Incident]`: checks only this provider knows how to run (for example a consent that expires). |

@@ -149,7 +149,7 @@ python -m pytest -q
 ... passed, ... skipped in ...s
 ```
 
-The last line says `passed` with a large number, no `failed`, and a few dozen `skipped`: the tests that need PostgreSQL skip themselves when no database is configured. GitHub Actions runs the same on Ubuntu, macOS and Windows for every pull request, plus one job that runs the PostgreSQL tests.
+The last line says `passed` with a large number, no `failed`, and a few dozen `skipped`: the tests that need PostgreSQL skip themselves when no database is configured. GitHub Actions runs the same on Ubuntu and Windows for every pull request, plus one job that runs the PostgreSQL tests. The macOS run is started by hand, because GitHub often has no macOS runner free.
 
 The web tests:
 
