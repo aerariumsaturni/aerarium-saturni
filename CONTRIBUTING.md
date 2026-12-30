@@ -313,7 +313,7 @@ The first command lists the services without a warning, and after `docker compos
 
 5. On GitHub, open your fork. A banner offers **Compare & pull request**; press it, check that the base is the original repository's `main`, fill in the template (it repeats the checklist) and press **Create pull request**. With the GitHub CLI, `gh pr create` does the same from the terminal.
 
-   **Check:** the pull request page shows the checks running: the tests on Ubuntu, macOS and Windows, the PostgreSQL tests, the sign-off check and the leak gate. A maintainer reads it when they are green. If one is red, open its log, fix the cause and push again: the pull request updates by itself.
+   **Check:** the pull request page shows the checks running: the tests on Ubuntu and Windows, the PostgreSQL tests, the sign-off check and the leak gate. A maintainer reads it when they are green. If one is red, open its log, fix the cause and push again: the pull request updates by itself.
 
 Keep a pull request to one change. By submitting it you license your work under the project's license, [AGPL-3.0](LICENSE), as the certificate says.
 

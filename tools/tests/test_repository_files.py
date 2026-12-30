@@ -1,6 +1,7 @@
 """The community files and the CI of the repository."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -146,7 +147,10 @@ def test_issue_templates_parse(rel):
 def test_tests_workflow_matrix():
     wf = workflow("tests")
     job = next(iter(wf["jobs"].values()))
-    assert job["strategy"]["matrix"]["os"] == ["ubuntu-latest", "macos-latest", "windows-latest"]
+    by_hand, automatic = re.findall(r"'(\[.*?\])'", job["strategy"]["matrix"]["os"])
+    assert json.loads(by_hand) == ["ubuntu-latest", "macos-latest", "windows-latest"]
+    assert json.loads(automatic) == ["ubuntu-latest", "windows-latest"]
+    assert "workflow_dispatch" in (wf.get(True) or wf["on"])
     text = read(".github/workflows/tests.yml")
     for needle in ("3.13", "pip install -r requirements-dev.txt", "python -m pytest -q",
                    "npm ci", "npm test"):
